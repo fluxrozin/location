@@ -68,7 +68,7 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
     </View>
     <Text style={s.notice}>{mock ? 'モック・端末の現在地は変わりません' : '接続診断のみ・位置は変わりません。将来の実機設定は他アプリにも影響する可能性があります。'}</Text>
     {!mock && <View style={s.card}>
-      <Text style={s.label}>端末内の接続診断　v0.2.0</Text>
+      <Text style={s.label}>端末内の接続診断　v0.2.1</Text>
       <Text style={s.result}>Wi-Fiに接続し、VPNをオフにして開始してください。このiPhoneの開発者サービスを探し、IPv4とIPv6でTCP接続を試します。</Text>
       <Button title={busy ? '確認中…' : '接続を診断'} primary
         disabled={busy || !native?.diagnose || status.state !== 'disconnected'} onPress={() => run('diagnose')}/>
@@ -87,7 +87,7 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
     </View>}
     <View style={s.card}>
       <Text style={s.label}>{mock ? '接続状態' : '認証セッション'}　{busy ? '処理中…' : labels[status.state]}</Text>
-      <Text style={s.result} accessibilityLiveRegion="polite">{busy && !mock ? '確認中… 最大約20秒かかります。' : status.message}</Text>
+      <Text style={s.result} accessibilityLiveRegion="polite">{busy && !mock ? '確認中… 最大約24秒かかります。' : status.message}</Text>
       <View style={s.row}>
         <Button title={mock ? "再確認" : "前回の結果を再表示"} disabled={busy || !controller} onPress={() => run('refresh')}/>
         {mock && <Button title="接続" disabled={busy || !controller} onPress={() => run('connect')}/>}

@@ -2,10 +2,10 @@
   "expo": {
     "name": "Location",
     "slug": "location",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "ios": {
       "bundleIdentifier": "jp.rozin.location",
-      "buildNumber": "2",
+      "buildNumber": "3",
       "infoPlist": {
         "NSBonjourServices": [
           "_remotepairing._tcp"

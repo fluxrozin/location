@@ -8,13 +8,31 @@ final class LocalCheck {
   private var name: String?
   private var port: UInt16?
   private var failure: Int32?
+  private var ioFailure: String?
 
   func run() -> String {
+    // DNS-SD LocalOnly (-1) includes registrations invisible on lo0.
+    let local = LocalCheck()
+    let direct = local.lookup(interface: UInt32.max)
     let loopback = if_nametoindex("lo0")
-    guard loopback != 0 else { return "端末内の通信経路を確認できません" }
+    let scoped = LocalCheck()
+    let legacy = loopback == 0 ? "経路なし" : scoped.lookup(interface: loopback)
+    let summary = "Bonjour LocalOnly　\(direct)\nBonjour lo0　\(legacy)"
+    guard let port = local.port ?? scoped.port else {
+      return summary + "\nTCP未実施。ローカルネットワークの許可とWi-Fiを確認してください。"
+    }
+    if let other = scoped.port, other != port {
+      return summary + "\nポートが一致しないためTCP未実施"
+    }
+    let v4 = tcp("127.0.0.1", port)
+    let v6 = tcp("::1", port)
+    return summary + "\nIPv4 TCP　\(v4)\nIPv6 TCP　\(v6)\n認証・位置変更は未実施"
+  }
+
+  private func lookup(interface: UInt32) -> String {
     let context = Unmanaged.passUnretained(self).toOpaque()
     var browse: DNSServiceRef?
-    let start = DNSServiceBrowse(&browse, 0, loopback, "_remotepairing._tcp", "local.", {
+    let start = DNSServiceBrowse(&browse, 0, interface, "_remotepairing._tcp", "local.", {
       _, flags, _, error, instance, _, _, raw in
       guard let raw else { return }
       let check = Unmanaged<LocalCheck>.fromOpaque(raw).takeUnretainedValue()
@@ -25,11 +43,11 @@ final class LocalCheck {
     }, context)
     guard start == 0, let browse else { return problem("検出", start) }
     defer { DNSServiceRefDeallocate(browse) }
-    waitForResult(browse, seconds: 10) { self.name != nil }
-    guard let name, failure == nil else { return problem("検出", failure) }
+    waitForResult(browse, seconds: 5) { self.name != nil }
+    guard let name, failure == nil, ioFailure == nil else { return problem("検出", failure) }
 
     var resolve: DNSServiceRef?
-    let result = DNSServiceResolve(&resolve, 0, loopback, name, "_remotepairing._tcp", "local.", {
+    let result = DNSServiceResolve(&resolve, 0, interface, name, "_remotepairing._tcp", "local.", {
       _, _, _, error, _, _, networkPort, _, _, raw in
       guard let raw else { return }
       let check = Unmanaged<LocalCheck>.fromOpaque(raw).takeUnretainedValue()
@@ -39,16 +57,16 @@ final class LocalCheck {
     guard result == 0, let resolve else { return problem("ポート解決", result) }
     defer { DNSServiceRefDeallocate(resolve) }
     waitForResult(resolve, seconds: 4) { self.port != nil }
-    guard let port, port != 0, failure == nil else { return problem("ポート解決", failure) }
-
-    let v4 = tcp("127.0.0.1", port)
-    let v6 = tcp("::1", port)
-    return "Bonjour 検出・ポート解決成功\nIPv4 TCP　\(v4)\nIPv6 TCP　\(v6)\n認証・位置変更は未実施"
+    guard let port, port != 0, failure == nil, ioFailure == nil else {
+      self.port = nil
+      return problem("ポート解決", failure)
+    }
+    return "検出・解決成功"
   }
 
   private func problem(_ stage: String, _ error: Int32?) -> String {
-    let detail = error.map { "DNS-SD \($0)" } ?? "時間切れ"
-    return "Bonjour \(stage)失敗（\(detail)）\nTCP未実施。ローカルネットワークの許可とWi-Fiを確認して再試行してください。"
+    let detail = ioFailure ?? error.map { "DNS-SD \($0)" } ?? "時間切れ"
+    return "\(stage)失敗（\(detail)）"
   }
 
   private func waitForResult(_ ref: DNSServiceRef, seconds: Double, done: () -> Bool) {
@@ -56,7 +74,18 @@ final class LocalCheck {
     let deadline = ProcessInfo.processInfo.systemUptime + seconds
     while failure == nil && !done() {
       let ms = Int32((deadline - ProcessInfo.processInfo.systemUptime) * 1000)
-      guard ms > 0, poll(&fd, 1, ms) > 0 else { return }
+      guard ms > 0 else { return }
+      let count = poll(&fd, 1, ms)
+      if count == 0 { return }
+      if count < 0 {
+        if errno == EINTR { continue }
+        ioFailure = "poll errno \(errno)"
+        return
+      }
+      guard fd.revents & Int16(POLLIN) != 0 else {
+        ioFailure = "受信不可 \(fd.revents)"
+        return
+      }
       let error = DNSServiceProcessResult(ref)
       if error != 0 { failure = error }
     }
