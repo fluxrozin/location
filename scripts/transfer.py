@@ -62,9 +62,9 @@ async def transfer(code):
         ids = [bid for bid, app in apps.items()
                if "Location" in (app.get("CFBundleExecutable"), app.get("CFBundleDisplayName"),
                                  app.get("CFBundleName"))
-               and app.get("CFBundleShortVersionString") == "0.3.0"]
+               and app.get("CFBundleShortVersionString") in ("0.3.0", "0.3.1")]
         if len(ids) != 1:
-            raise TransferError("Location 0.3.0を1件に特定できません。署名と導入を確認してください。")
+            raise TransferError("対応するLocationを1件に特定できません。署名と導入を確認してください。")
         files = await HouseArrestService.create(device, ids[0], documents_only=True)
         try:
             request = "/Documents/Location-request.der"

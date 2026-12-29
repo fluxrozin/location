@@ -75,7 +75,7 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
     </View>
     <Text style={s.notice}>{mock ? 'モック・端末の現在地は変わりません' : '開発者セッションの確認専用です。位置は変更しません。'}</Text>
     {!mock && <View style={s.card}>
-      <Text style={s.label}>ペアリング　v0.3.0</Text>
+      <Text style={s.label}>ペアリング　v0.3.1</Text>
       {status.pairing === 'stored' ? <>
         <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
         <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>

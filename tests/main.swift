@@ -40,3 +40,13 @@ stub.offline = false
 session.connect()
 session.clear()
 precondition(session.status["state"] == "ready")
+
+precondition(SessionIssue.stageName(1).contains("検証前"))
+precondition(SessionIssue.stageName(2) == "ペアリング検証")
+precondition(SessionIssue.stageName(3).contains("認証成功後"))
+precondition(SessionIssue.detail(1, 0) == "ソケット通信エラー")
+precondition(SessionIssue.detail(1, 1).contains("受信完了前"))
+precondition(SessionIssue.detail(1, 2) == "接続リセット")
+precondition(SessionIssue.detail(1, 3) == "送信先が切断済み")
+precondition(SessionIssue.detail(109, 0) == "時間切れ")
+precondition(SessionIssue.detail(103, 1) != SessionIssue.detail(1, 1))

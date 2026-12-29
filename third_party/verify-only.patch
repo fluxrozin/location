@@ -12,7 +12,7 @@
 -/// All pointer arguments must be valid and non-null (except `pin_callback`/`pin_context`).
 -/// `pairing_file` is borrowed, not consumed.
 +/// Location: verify an existing record only. The caller supplies a writable
-+/// stage byte (0: TCP, 1: verify, 2: tunnel/RSD). All pointers must be valid.
++/// stage byte (0: TCP, 1: handshake, 2: verify, 3: tunnel/RSD). All pointers must be valid.
 @@ -296 +288 @@
 -pub unsafe extern "C" fn tunnel_create_rppairing(
 +pub unsafe extern "C" fn location_verified_tunnel(
@@ -31,14 +31,15 @@
 +    *stage = 0;
 +
 +    let res = run_sync_local(async move { run_global_timeout(|| async move {
-@@ -334,2 +326,4 @@
+@@ -334,2 +326,5 @@
 -        rpc.connect(rpf, async || get_pin(pin_callback, &ctx))
 -            .await?;
 +        *stage = 1;
 +        rpc.attempt_pair_verify().await?;
-+        rpc.validate_pairing(rpf).await?;
 +        *stage = 2;
-@@ -338 +332 @@
++        rpc.validate_pairing(rpf).await?;
++        *stage = 3;
+@@ -338 +333 @@
 -    });
 +    }).await });
 --- a/ffi/src/dvt/remote_server.rs
@@ -51,3 +52,19 @@
 -        });
 +            Ok::<_, IdeviceError>(rs_client)
 +        }).await });
+--- a/idevice/src/lib.rs
++++ b/idevice/src/lib.rs
+@@ -1086 +1086,13 @@
++            // Location-only socket detail. Do not forward error strings or payloads.
++            IdeviceError::Socket(e) => match e.kind() {
++                io::ErrorKind::UnexpectedEof => 1,
++                io::ErrorKind::ConnectionReset => 2,
++                io::ErrorKind::BrokenPipe => 3,
++                io::ErrorKind::TimedOut => 4,
++                io::ErrorKind::ConnectionAborted => 5,
++                io::ErrorKind::NotConnected => 6,
++                io::ErrorKind::PermissionDenied => 7,
++                io::ErrorKind::ConnectionRefused => 8,
++                _ => 0,
++            },
+             IdeviceError::Heartbeat(e) => e.sub_code(),

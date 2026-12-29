@@ -3,6 +3,33 @@ import Foundation
 struct SessionIssue: Error {
   let message: String
   init(_ message: String) { self.message = message }
+
+  // Stage and socket detail values are shared with third_party/verify-only.patch.
+  static func stageName(_ stage: UInt8) -> String {
+    switch stage {
+    case 0: return "TCP接続"
+    case 1: return "初期ハンドシェイク（ペアリング検証前）"
+    case 2: return "ペアリング検証"
+    case 3: return "認証成功後のトンネル・RSD"
+    default: return "接続処理"
+    }
+  }
+
+  static func detail(_ code: Int32, _ subcode: Int32) -> String {
+    if code == 109 { return "時間切れ" }
+    guard code == 1 else { return "失敗" }
+    switch subcode {
+    case 1: return "応答の受信完了前に接続終了"
+    case 2: return "接続リセット"
+    case 3: return "送信先が切断済み"
+    case 4: return "通信時間切れ"
+    case 5: return "接続中断"
+    case 6: return "未接続"
+    case 7: return "通信の許可なし"
+    case 8: return "接続拒否"
+    default: return "ソケット通信エラー"
+    }
+  }
 }
 
 protocol DeviceTransport {

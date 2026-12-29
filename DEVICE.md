@@ -2,11 +2,15 @@
 
 個別の端末情報や試験結果は公開せず、末尾の表はローカルにコピーして記録してください。以下のOSSの報告は試験条件を決めるために使いました。DDIは同梱していません。
 
-## v0.3.0 USB取込と開発者セッション
+## v0.3.1 USB取込と開発者セッション
+
+旧版と同じ署名設定で上書きし「保存済み」と表示されたら、取込を省略して手順4に進みます。Keychainの既存記録は自動で上書きしません。
+
+「初期ハンドシェイク」はTCP接続後、既存のペアリング情報を検証する前の通信です。「ペアリング検証」は初期応答を受け取った後です。どちらも通信が途切れる可能性があります。コード1はソケットエラーです。v0.3.1では副コード1が受信途中の接続終了、2が接続リセット、3が切断後の送信、4が時間切れを示します。0は詳細不明です。これらの結果だけでは鍵の不一致を判定できません。
 
 所有者の許可を得たiPhoneと、その端末で信頼済みのWindows PCだけを使用します。アプリにPCの既存のRemotePairing認証情報を持たせるため、導入元と署名を確認してください。PC側での初回登録は別作業です。転送処理は自動ペアリングしません。
 
-1. [README](README.md)の手順で0.3.0を署名して導入します。USB接続は対象の1台だけにします。アプリの「実機 → USB取込を準備」を押し、画面を開いたままにします。
+1. [README](README.md)の手順で0.3.1を署名して導入します。USB接続は対象の1台だけにします。アプリの「実機 → USB取込を準備」を押し、画面を開いたままにします。
 2. Windows PowerShellでこのリポジトリのルートを開き、以下を実行します。下記のWindows USB比較試験と同じpymobiledevice3 11.84.0の環境を使います。
 
 ```powershell
@@ -41,7 +45,7 @@ $python = "$env:LOCALAPPDATA\LocationTest\Scripts\python.exe"
 
 [公式v0.1.68](https://github.com/jkcoxson/idevice/releases/tag/v0.1.68) の idevice-xcframework-v0.1.68.zip を作業先外で検査しました。SHA-256 は `c9eccdd1942de756d746a2569d93302774ab0eff1cff314ec8118f768b3d8dc7` で、リリースAPIとLocSim指定値に一致しました。[前版からの変更](https://github.com/jkcoxson/idevice/compare/v0.1.67...v0.1.68)にはRPPairingのOPACK参照のデコード修正があります。
 
-v0.3.0は配布済みバイナリの代わりに[同版のソース](https://github.com/jkcoxson/idevice/tree/v0.1.68)をチェックサム検証し、[変更差分](third_party/verify-only.patch)を適用して実機用XCFrameworkを生成します。標準の再ペアリング処理を呼ばず、認証済みトンネルでRSDとDVTの応答を確認します。タイムアウトはトンネル試行各15秒、DVT接続15秒です。[ライセンス一覧](third_party/IDevice-Licenses.txt)をIPAに含めます。
+v0.3.1は配布済みバイナリの代わりに[同版のソース](https://github.com/jkcoxson/idevice/tree/v0.1.68)をチェックサム検証し、[変更差分](third_party/verify-only.patch)を適用して実機用XCFrameworkを生成します。標準の再ペアリング処理を呼ばず、認証済みトンネルでRSDとDVTの応答を確認します。タイムアウトはトンネル試行各15秒、DVT接続15秒です。[ライセンス一覧](third_party/IDevice-Licenses.txt)をIPAに含めます。
 
 秘密鍵、ペアリング資料、Apple認証情報、端末ID、実位置や移動履歴をプロジェクト、ログ、CI、チャットに残さないでください。
 
