@@ -1,0 +1,82 @@
+import Foundation
+import Darwin
+import IDevice
+
+// Owned by the module's serial queue. The server borrows the RSD connection.
+final class DeveloperTransport: DeviceTransport {
+  private let store: PairingStore
+  private var adapter: OpaquePointer?
+  private var handshake: OpaquePointer?
+  private var server: OpaquePointer?
+  private(set) var family = ""
+
+  init(store: PairingStore) { self.store = store }
+  deinit { close() }
+
+  func close() {
+    if let server { remote_server_free(server) }
+    if let handshake { rsd_handshake_free(handshake) }
+    if let adapter { adapter_free(adapter) }
+    server = nil
+    handshake = nil
+    adapter = nil
+    family = ""
+  }
+
+  private func check(_ error: UnsafeMutablePointer<IdeviceFfiError>?, _ step: String) throws {
+    guard let error else { return }
+    defer { idevice_error_free(error) }
+    throw SessionIssue("\(step)（\(error.pointee.code)/\(error.pointee.sub_code)）")
+  }
+
+  func connect() throws {
+    close()
+    guard let bytes = try store.read() else { throw SessionIssue("先にUSBで取り込んでください") }
+    var file: OpaquePointer?
+    let parseError = bytes.withUnsafeBytes {
+      rp_pairing_file_from_bytes($0.bindMemory(to: UInt8.self).baseAddress, UInt($0.count), &file)
+    }
+    try check(parseError, "ペアリング情報の読込失敗")
+    guard let file else { throw SessionIssue("ペアリング情報が無効です") }
+    defer { rp_pairing_file_free(file) }
+
+    let port = try LocalCheck().servicePort()
+    idevice_set_global_timeout(15)
+    var failures: [String] = []
+    for host in ["127.0.0.1", "::1"] {
+      let version = host == "::1" ? "IPv6" : "IPv4"
+      do {
+        try open(host, port, file)
+        family = version
+        break
+      } catch let failure as SessionIssue {
+        close()
+        failures.append("\(version) \(failure.message)")
+      }
+    }
+    guard let adapter, let handshake else { throw SessionIssue(failures.joined(separator: "\n")) }
+    let result = remote_server_connect_rsd(adapter, handshake, &server)
+    try check(result, "\(family) 認証・RSD成功。DVT接続失敗。開発者モードとDDIを確認してください")
+    guard server != nil else { throw SessionIssue("DVTセッションを取得できません") }
+  }
+
+  private func open(_ host: String, _ port: UInt16, _ file: OpaquePointer) throws {
+    var hints = addrinfo()
+    hints.ai_socktype = SOCK_STREAM
+    hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV
+    var first: UnsafeMutablePointer<addrinfo>?
+    guard getaddrinfo(host, String(port), &hints, &first) == 0, let first else {
+      throw SessionIssue("端末内アドレスが無効です")
+    }
+    defer { freeaddrinfo(first) }
+    var stage: UInt8 = 0
+    let error = location_verified_tunnel(first.pointee.ai_addr, first.pointee.ai_addrlen,
+                                         "Location", file, &stage, &adapter, &handshake)
+    let label = stage == 0 ? "TCP失敗" : stage == 1 ? "認証失敗" : "認証成功・トンネルまたはRSD失敗"
+    try check(error, label)
+    guard adapter != nil, handshake != nil else { throw SessionIssue("RSD未確立") }
+  }
+
+  func send(latitude: Double, longitude: Double) throws { throw SessionIssue("位置送信は未実装です") }
+  func clear() throws { throw SessionIssue("位置解除は未実装です") }
+}

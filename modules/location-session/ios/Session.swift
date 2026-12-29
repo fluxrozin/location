@@ -1,5 +1,10 @@
 import Foundation
 
+struct SessionIssue: Error {
+  let message: String
+  init(_ message: String) { self.message = message }
+}
+
 protocol DeviceTransport {
   func connect() throws
   func send(latitude: Double, longitude: Double) throws
@@ -23,11 +28,19 @@ final class Session {
   var status: [String: String] { ["state": state, "message": message] }
 
   func diagnose(_ check: () -> String) {
-    guard transport == nil else { return }
+    guard state == "disconnected" else { return }
     message = check()
   }
 
+  func pairing(_ operation: () throws -> String) {
+    guard state == "disconnected" else { return }
+    do { message = try operation() }
+    catch let error as SessionIssue { message = error.message }
+    catch { message = "取込操作に失敗しました。準備からやり直してください" }
+  }
+
   func connect() {
+    guard state != "ready" && state != "active" else { return }
     guard let transport else { state = "error"; return }
     do {
       try transport.connect()
@@ -35,7 +48,7 @@ final class Session {
       message = pending ? "再接続済み・解除が必要です" : "接続済み"
     } catch {
       disconnect()
-      if !pending { message = "接続に失敗しました" }
+      if !pending { message = (error as? SessionIssue)?.message ?? "接続に失敗しました" }
     }
   }
 

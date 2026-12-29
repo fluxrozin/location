@@ -10,7 +10,7 @@ final class LocalCheck {
   private var failure: Int32?
   private var ioFailure: String?
 
-  func run() -> String {
+  private func discover() -> (String, UInt16?) {
     // DNS-SD LocalOnly (-1) includes registrations invisible on lo0.
     let local = LocalCheck()
     let direct = local.lookup(interface: UInt32.max)
@@ -19,11 +19,23 @@ final class LocalCheck {
     let legacy = loopback == 0 ? "経路なし" : scoped.lookup(interface: loopback)
     let summary = "Bonjour LocalOnly　\(direct)\nBonjour lo0　\(legacy)"
     guard let port = local.port ?? scoped.port else {
-      return summary + "\nTCP未実施。ローカルネットワークの許可とWi-Fiを確認してください。"
+      return (summary + "\nTCP未実施。ローカルネットワークの許可とWi-Fiを確認してください。", nil)
     }
     if let other = scoped.port, other != port {
-      return summary + "\nポートが一致しないためTCP未実施"
+      return (summary + "\nポートが一致しないためTCP未実施", nil)
     }
+    return (summary, port)
+  }
+
+  func servicePort() throws -> UInt16 {
+    let (summary, port) = discover()
+    guard let port else { throw SessionIssue(summary) }
+    return port
+  }
+
+  func run() -> String {
+    let (summary, port) = discover()
+    guard let port else { return summary }
     let v4 = tcp("127.0.0.1", port)
     let v6 = tcp("::1", port)
     return summary + "\nIPv4 TCP　\(v4)\nIPv6 TCP　\(v6)\n認証・位置変更は未実施"

@@ -16,3 +16,8 @@ build/
 .env*
 *.log
 secrets/
+*.xcframework/
+*.mobilepairing
+*.locationpair
+remote_*
+__pycache__/

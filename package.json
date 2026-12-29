@@ -1,7 +1,7 @@
 {
   "name": "location",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.3.0",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "expo": "55.0.32",
+    "expo-build-properties": "55.0.18",
     "react": "19.2.0",
     "react-native": "0.83.10"
   },

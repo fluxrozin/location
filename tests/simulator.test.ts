@@ -74,3 +74,28 @@ test('診断エラーに個別の端末情報を含めず再試行できる', as
   assert.equal(failed?.state, 'disconnected');
   assert.equal((await c.run('diagnose'))?.state, 'disconnected');
 });
+
+test('USB取込と接続中の削除制限。実機には位置命令を送らない', async () => {
+  const actions: string[] = [];
+  let pairing: 'empty' | 'stored' = 'empty';
+  let fingerprint: string | undefined;
+  const device = {
+    async getStatus() {
+      return { state: actions.at(-1) === 'connect' ? 'ready' as const : 'disconnected' as const,
+        message: '', pairing, fingerprint };
+    },
+    async diagnose() { actions.push('diagnose'); },
+    async prepareImport() { actions.push('prepare'); fingerprint = 'example'; },
+    async finishImport() { actions.push('finish'); fingerprint = undefined; pairing = 'stored'; },
+    async removePairing() { actions.push('remove'); pairing = 'empty'; },
+    async connect() { actions.push('connect'); },
+    async disconnect() { actions.push('disconnect'); },
+    async setLocation() { actions.push('set'); },
+    async clearLocation() { actions.push('clear'); },
+  };
+  const c = new Controller(device);
+  for (const op of ['finishImport','connect','prepareImport','prepareImport','finishImport',
+    'prepareImport','connect','removePairing','diagnose',point,'clear','disconnect','removePairing'] as const)
+    await c.run(op);
+  assert.deepEqual(actions, ['prepare','finish','connect','disconnect','remove']);
+});

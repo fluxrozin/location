@@ -1,12 +1,19 @@
 export type Point = { latitude: number; longitude: number };
 export type State = 'disconnected' | 'ready' | 'active' | 'unknown' | 'error';
-export type Status = { state: State; message: string };
+export type Status = { state: State; message: string;
+  pairing?: 'empty' | 'stored' | 'unavailable';
+  fingerprint?: string;
+};
 export interface Simulator {
   diagnose?(): Promise<void>;
+  prepareImport?(): Promise<void>;
+  finishImport?(): Promise<void>;
+  cancelImport?(): Promise<void>;
+  removePairing?(): Promise<void>;
   getStatus(): Promise<Status>;
   connect(): Promise<void>;
-  setLocation(point: Point): Promise<void>;
-  clearLocation(): Promise<void>;
+  setLocation?(point: Point): Promise<void>;
+  clearLocation?(): Promise<void>;
   disconnect(): Promise<void>;
 }
 
@@ -37,7 +44,8 @@ export class Mock implements Simulator {
   }
 }
 
-export type Action = 'diagnose' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
+type PairAction = 'prepareImport' | 'finishImport' | 'cancelImport' | 'removePairing';
+export type Action = PairAction | 'diagnose' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
 
 export class Controller {
   busy = false;
@@ -49,19 +57,27 @@ export class Controller {
     try {
       const before = await this.service.getStatus();
       if (action === 'refresh') return before;
-      if (action === 'diagnose') {
+      if (action === 'prepareImport' || action === 'finishImport' ||
+          action === 'cancelImport' || action === 'removePairing') {
+        if (before.state !== 'disconnected' || !this.service[action]) return before;
+        if (action === 'prepareImport' && (before.pairing !== 'empty' || before.fingerprint)) return before;
+        if ((action === 'finishImport' || action === 'cancelImport') && !before.fingerprint) return before;
+        if (action === 'removePairing' && before.pairing !== 'stored') return before;
+        await this.service[action]();
+      } else if (action === 'diagnose') {
         if (!this.service.diagnose || before.state !== 'disconnected') return before;
         await this.service.diagnose();
       } else if (action === 'disconnect') {
         await this.service.disconnect();
       } else {
+        if (before.pairing && (action !== 'connect' || before.pairing !== 'stored')) return before;
         if (!['ready', 'active'].includes(before.state)) {
           await this.service.connect();
           const connected = await this.service.getStatus();
           if (!['ready', 'active'].includes(connected.state)) return connected;
         }
-        if (action === 'clear') await this.service.clearLocation();
-        if (typeof action === 'object') await this.service.setLocation(action);
+        if (action === 'clear') await this.service.clearLocation?.();
+        if (typeof action === 'object') await this.service.setLocation?.(action);
       }
       return await this.service.getStatus();
     } catch {

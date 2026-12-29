@@ -1,6 +1,6 @@
 # Location
 
-個人所有のiPhoneで模擬位置の反映を調べるための試作です。v0.2.1ではモック操作と、Swiftによる端末内のBonjour検出・TCP接続診断ができます。**この版では端末の位置は変わりません。** 開発者サービスには認証せず、位置情報の取得、履歴保存、ペアリング情報の読み込みも行いません。
+個人所有のiPhoneで模擬位置の反映を調べるための試作です。v0.3.0はiOS 17.4以降の実機向けで、[USB取込・端末内認証・DVT接続試験](DEVICE.md)までを対象にしています。**この版では端末の位置は変わりません。** 座標操作はモック専用です。
 
 ## WSLでの確認
 
@@ -18,7 +18,7 @@ npm start
 
 SDK 55対応のExpo GoでQRを開きます。WSLからiPhoneへLAN経由で到達できる必要があります。Expo Goの対応SDKが違う場合は下記Releaseを使います。[Expo Goと開発ビルド](https://docs.expo.dev/develop/)・[ローカルモジュール](https://docs.expo.dev/more/create-expo-module/)
 
-1. 起動時は実機モードです。Expo GoではSwiftモジュールなし、独自ビルドでは「Swift応答あり・端末内の接続を診断できます」が期待値です。後者はJSからSwiftまでの疎通のみを示します。続いて[端末内の接続診断](DEVICE.md)を実施します。
+1. 起動時は実機モードです。Expo GoではSwiftモジュールなし、独自ビルドでは「Swift応答あり・未接続」が期待値です。後者はJSからSwiftまでの疎通のみを示します。続いて[端末内の接続診断](DEVICE.md)を実施します。
 2. 「モック」を選び、緯度 35.681236、経度 139.767125 を入力して「設定」。結果の座標を確認し、「解除」を2回押します。再度設定後に「切断」「接続」も確認します。モックはモードを離れると破棄されます。
 3. 空欄や範囲外を拒否し、0や負数を受け付けることを確認します。アプリ復帰時は状態だけを再照会します。
 
@@ -28,7 +28,7 @@ SDK 55対応のExpo GoでQRを開きます。WSLからiPhoneへLAN経由で到�
 
 公開リポジトリで[無料の標準ランナー](https://docs.github.com/en/billing/concepts/product-billing/github-actions)を使用します。macOSジョブは45分上限で、成果物は1日保持します。既定は macos-26 です。混雑時は macos-26-intel も選択できます。どちらも出力は実機arm64向けです。
 
-[macos-26のイメージ](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)上でXcode 26.4.1、CocoaPods 1.16.2を選択します。Macで再現する場合は ios/ と build/ がない作業コピーで次を実行します。
+[macos-26のイメージ](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)上でXcode 26.4.1、CocoaPods 1.16.2を選択します。Macで再現する場合はRustのstableツールチェーン（rustup、cargo）、CMakeを用意し、 ios/ と build/ がない作業コピーで次を実行します。
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode_26.4.1.app/Contents/Developer
@@ -37,7 +37,7 @@ gem install cocoapods -v 1.16.2 --no-document
 bash scripts/ipa.sh
 ```
 
-[スクリプト](scripts/ipa.sh)はPrebuild → pod install → Location.xcworkspaceとスキームの確認 → 実機Releaseビルド → 検査 → build/Location.ipa の順に進みます。既存の生成先がある場合は停止します。JS依存はpackage-lock.jsonで固定しています。Podfile.lockはCIで生成するため、Podの推移依存はビルドごとに変わる可能性があります。
+[スクリプト](scripts/ipa.sh)は[ideviceの実機用ビルド](scripts/idevice.sh) → Prebuild → pod install → Location.xcworkspaceとスキームの確認 → 実機Releaseビルド → 検査 → build/Location.ipa の順に進みます。既存の生成先がある場合は停止します。JS依存はpackage-lock.jsonで固定しています。Podfile.lockはCIで生成するため、Podの推移依存はビルドごとに変わる可能性があります。
 
 ## Windowsから実機へ
 

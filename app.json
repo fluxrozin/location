@@ -2,16 +2,27 @@
   "expo": {
     "name": "Location",
     "slug": "location",
-    "version": "0.2.1",
+    "version": "0.3.0",
     "ios": {
       "bundleIdentifier": "jp.rozin.location",
-      "buildNumber": "3",
+      "buildNumber": "4",
       "infoPlist": {
         "NSBonjourServices": [
           "_remotepairing._tcp"
         ],
-        "NSLocalNetworkUsageDescription": "このiPhoneの開発者サービスを検出し、端末内の接続を診断します。"
+        "NSLocalNetworkUsageDescription": "このiPhoneの開発者サービスを検出し、端末内の接続を診断します。",
+        "UIFileSharingEnabled": true
       }
-    }
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "deploymentTarget": "17.4"
+          }
+        }
+      ]
+    ]
   }
 }

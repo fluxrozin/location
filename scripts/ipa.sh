@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ ! -e ios && ! -e build ]] || { echo '生成先に既存ファイルがあります。新しい作業コピーを使用してください。'; exit 1; }
+test -s modules/location-session/ios/IDevice.xcframework/ios-arm64/Headers/idevice.h || bash scripts/idevice.sh
 xcodebuild -version
 npx expo prebuild --platform ios --no-install
 (cd ios && pod _1.16.2_ install)
@@ -17,7 +18,9 @@ cd build
 mkdir Payload
 app=Payload/Location.app
 ditto DerivedData/Build/Products/Release-iphoneos/Location.app "$app"
+cp ../third_party/IDevice-Licenses.txt "$app/"
 plutil -lint "$app/Info.plist"
+[[ $(plutil -extract UIFileSharingEnabled raw "$app/Info.plist") = true ]]
 [[ $(plutil -extract CFBundleIdentifier raw "$app/Info.plist") = jp.rozin.location ]]
 exe="$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
 test -x "$exe"

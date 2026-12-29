@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, Keyboard, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, Keyboard, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Controller, Mock, parsePoint, type Action, type Simulator, type Status } from './simulator';
 
 const native = requireOptionalNativeModule<Simulator>('LocationSession');
@@ -54,6 +54,13 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
   }, [run]);
 
   const blocked = busy || !controller || status.state === 'error';
+  const disconnected = status.state === 'disconnected';
+  function removePairing() {
+    Alert.alert('ペアリング情報を削除しますか？', 'このアプリから削除します。PC側の記録とiPhone側の信頼設定は残ります。', [
+      { text: 'キャンセル', style: 'cancel' },
+      { text: '削除', style: 'destructive', onPress: () => run('removePairing') },
+    ]);
+  }
   function submit() {
     Keyboard.dismiss();
     const point = parsePoint(lat, lon);
@@ -64,14 +71,27 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
   return <>
     <View style={s.row}>
       <Button title="実機" primary={!mock} disabled={busy} onPress={() => mock && switchMode()}/>
-      <Button title="モック" primary={mock} disabled={busy} onPress={() => !mock && switchMode()}/>
+      <Button title="モック" primary={mock} disabled={busy || (!mock && (!!status.fingerprint || status.state === 'ready'))} onPress={() => !mock && switchMode()}/>
     </View>
-    <Text style={s.notice}>{mock ? 'モック・端末の現在地は変わりません' : '接続診断のみ・位置は変わりません。将来の実機設定は他アプリにも影響する可能性があります。'}</Text>
+    <Text style={s.notice}>{mock ? 'モック・端末の現在地は変わりません' : '開発者セッションの確認専用です。位置は変更しません。'}</Text>
     {!mock && <View style={s.card}>
-      <Text style={s.label}>端末内の接続診断　v0.2.1</Text>
-      <Text style={s.result}>Wi-Fiに接続し、VPNをオフにして開始してください。このiPhoneの開発者サービスを探し、IPv4とIPv6でTCP接続を試します。</Text>
-      <Button title={busy ? '確認中…' : '接続を診断'} primary
-        disabled={busy || !native?.diagnose || status.state !== 'disconnected'} onPress={() => run('diagnose')}/>
+      <Text style={s.label}>ペアリング　v0.3.0</Text>
+      {status.pairing === 'stored' ? <>
+        <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
+        <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>
+      </> : status.fingerprint ? <>
+        <Text style={s.result}>PCに入力する照合コード</Text>
+        <Text style={s.code}>{status.fingerprint}</Text>
+        <View style={s.row}>
+          <Button title="転送後に取込" primary disabled={busy} onPress={() => run('finishImport')}/>
+          <Button title="中止" disabled={busy} onPress={() => run('cancelImport')}/>
+        </View>
+      </> : <>
+        <Text style={s.result}>{status.pairing === 'unavailable'
+          ? 'Keychainが利用できません。ロックと署名を確認してください。'
+          : '初回はPCとUSBで接続して準備します。転送には専用のスクリプトを使います。'}</Text>
+        <Button title="USB取込を準備" primary disabled={busy || !disconnected || status.pairing !== 'empty'} onPress={() => run('prepareImport')}/>
+      </>}
     </View>}
     {mock && <View style={s.card}>
       <Text style={s.label}>緯度　−90 〜 90</Text>
@@ -87,9 +107,16 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
     </View>}
     <View style={s.card}>
       <Text style={s.label}>{mock ? '接続状態' : '認証セッション'}　{busy ? '処理中…' : labels[status.state]}</Text>
-      <Text style={s.result} accessibilityLiveRegion="polite">{busy && !mock ? '確認中… 最大約24秒かかります。' : status.message}</Text>
+      <Text style={s.result} accessibilityLiveRegion="polite">{busy && !mock ? '処理中… 接続には最大約1分かかります。' : status.message}</Text>
+      {!mock && <>
+        <Text style={s.result}>Wi-Fi接続中に確認してください。バックグラウンドに移ると切断します。</Text>
+        {status.state === 'ready'
+          ? <Button title="切断" disabled={busy} onPress={() => run('disconnect')}/>
+          : <Button title="認証してDVTに接続" primary disabled={busy || !disconnected || status.pairing !== 'stored'} onPress={() => run('connect')}/>}
+        <Button title="Bonjour・TCP診断" disabled={busy || !native || !disconnected} onPress={() => run('diagnose')}/>
+      </>}
       <View style={s.row}>
-        <Button title={mock ? "再確認" : "前回の結果を再表示"} disabled={busy || !controller} onPress={() => run('refresh')}/>
+        <Button title={mock ? "再確認" : "状態を再表示"} disabled={busy || !controller} onPress={() => run('refresh')}/>
         {mock && <Button title="接続" disabled={busy || !controller} onPress={() => run('connect')}/>}
         {mock && <Button title="切断" disabled={blocked || status.state === 'disconnected'} onPress={() => run('disconnect')}/>}
       </View>
@@ -98,6 +125,7 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
 }
 
 const s = StyleSheet.create({
+  code: { fontSize: 22, fontWeight: '700', color: '#095dcc', letterSpacing: 2 },
   page: { flex: 1, backgroundColor: '#f2f4f8' },
   body: { padding: 20, gap: 14, maxWidth: 580, width: '100%', alignSelf: 'center' },
   title: { fontWeight: '800', fontSize: 35, color: '#122338' },

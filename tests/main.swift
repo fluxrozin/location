@@ -18,11 +18,14 @@ precondition(diagnostic.status["state"] == "disconnected")
 precondition(diagnostic.status["message"] == "TCP成功")
 diagnostic.diagnose { "検出失敗" }
 precondition(diagnostic.status["message"] == "検出失敗")
-session.diagnose { preconditionFailure("既存接続は診断しない") }
+session.pairing { throw SessionIssue("登録失敗") }
+precondition(session.status["message"] == "登録失敗")
 session.connect()
 precondition(session.status["state"] == "disconnected")
 stub.offline = false
 session.connect()
+session.diagnose { preconditionFailure("既存接続は診断しない") }
+session.pairing { preconditionFailure("接続中は変更しない") }
 session.set(["latitude": 91, "longitude": 0])
 precondition(session.status["state"] == "ready")
 session.set(["latitude": 0, "longitude": -180])

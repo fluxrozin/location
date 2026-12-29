@@ -3,19 +3,61 @@ import Foundation
 
 public class LocationSessionModule: Module {
   private let queue = DispatchQueue(label: "jp.rozin.location.session")
-  private let session = Session()
+  private let store = PairingStore()
+  private lazy var transport = DeveloperTransport(store: store)
+  private lazy var session = Session(transport: transport)
 
   public func definition() -> ModuleDefinition {
     Name("LocationSession")
-    AsyncFunction("getStatus") { self.session.status }.runOnQueue(queue)
+    AsyncFunction("getStatus") { () -> [String: String] in
+      var status = self.session.status
+      do { status["pairing"] = try self.store.read() == nil ? "empty" : "stored" }
+      catch { status["pairing"] = "unavailable" }
+      status["fingerprint"] = self.store.fingerprint
+      if status["state"] == "ready" {
+        status["message"] = "\(self.transport.family)・RemotePairing認証、RSD、DVT接続成功"
+      }
+      return status
+    }.runOnQueue(queue)
     AsyncFunction("diagnose") {
       self.session.diagnose { LocalCheck().run() }
     }.runOnQueue(queue)
-    AsyncFunction("connect") { self.session.connect() }.runOnQueue(queue)
-    AsyncFunction("setLocation") { (point: [String: Double]) in
-      self.session.set(point)
+    AsyncFunction("prepareImport") {
+      self.session.pairing {
+        try self.store.prepare()
+        return "アプリを開いたままPCの転送スクリプトを実行してください"
+      }
     }.runOnQueue(queue)
-    AsyncFunction("clearLocation") { self.session.clear() }.runOnQueue(queue)
+    AsyncFunction("finishImport") {
+      self.session.pairing {
+        try self.store.receive()
+        return "このiPhoneのKeychainに保存しました。USBを外して接続できます"
+      }
+    }.runOnQueue(queue)
+    AsyncFunction("cancelImport") {
+      self.session.pairing {
+        self.store.cancel()
+        return "取込を中止しました"
+      }
+    }.runOnQueue(queue)
+    AsyncFunction("removePairing") {
+      self.session.pairing {
+        try self.store.remove()
+        return "このアプリのペアリング情報を削除しました"
+      }
+    }.runOnQueue(queue)
+    AsyncFunction("connect") { self.session.connect() }.runOnQueue(queue)
     AsyncFunction("disconnect") { self.session.disconnect() }.runOnQueue(queue)
+    OnAppEntersBackground {
+      self.queue.async {
+        if self.session.status["state"] == "ready" { self.session.disconnect() }
+      }
+    }
+    OnDestroy {
+      self.queue.async {
+        self.session.disconnect()
+        self.store.cancel()
+      }
+    }
   }
 }

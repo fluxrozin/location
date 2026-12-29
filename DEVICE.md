@@ -1,15 +1,34 @@
 # M1 調査と実機試験
 
-個別の端末情報や試験結果は公開せず、末尾の表はローカルにコピーして記録してください。以下のOSSの報告は試験条件を決めるために使いました。コード、バイナリ、DDIは同梱していません。
+個別の端末情報や試験結果は公開せず、末尾の表はローカルにコピーして記録してください。以下のOSSの報告は試験条件を決めるために使いました。DDIは同梱していません。
 
-## v0.2.1 端末内の接続診断
+## v0.3.0 USB取込と開発者セッション
+
+所有者の許可を得たiPhoneと、その端末で信頼済みのWindows PCだけを使用します。アプリにPCの既存のRemotePairing認証情報を持たせるため、導入元と署名を確認してください。PC側での初回登録は別作業です。転送処理は自動ペアリングしません。
+
+1. [README](README.md)の手順で0.3.0を署名して導入します。USB接続は対象の1台だけにします。アプリの「実機 → USB取込を準備」を押し、画面を開いたままにします。
+2. Windows PowerShellでこのリポジトリのルートを開き、以下を実行します。下記のWindows USB比較試験と同じpymobiledevice3 11.84.0の環境を使います。
+
+```powershell
+$python = "$env:LOCALAPPDATA\LocationTest\Scripts\python.exe"
+& $python -B .\scripts\transfer.py
+```
+
+3. iPhoneに表示された12桁の英数字をPCに入力します。転送完了を確認し、iPhoneで「転送後に取込」を押します。照合不一致や途中中断時は「中止」から準備し直します。コードやファイルを共有する必要はありません。
+4. 「保存済み」になったらUSBを抜き、Wi-Fi接続中に「認証してDVTに接続」を押します。最初はVPNオフ、その後に切断してVPNオンでも比較できます。既存の接続先はこの端末のIPv4、次にIPv6です。TCP、ペアリング認証、トンネルとRSD、DVTを区別して表示します。DVTで失敗する場合はデベロッパモードと下記のDDI準備状況を確認してください。
+5. 「切断」またはバックグラウンド移行でハンドルを解放します。「状態を再表示」は保存済み状態の照会です。回線の生存確認には再接続を使います。位置の送信と解除はこの版の実機試験に含めません。
+6. 取り消すときは「切断 → ペアリング情報を削除」。アプリ再起動後に再び準備ボタンが表示されることを確認します。PCのペアリング記録とiPhone側の信頼は残ります。削除はアンインストールや署名変更の前に実行してください。
+
+転送はUSBファイル共有経由です。一時公開鍵のSHA-256先頭12桁を照合し、PCからは対応端末の署名鍵とホスト識別子をRSA-OAEP/SHA-256で包んで送ります。転送用の秘密鍵はメモリ内だけに保持し、アプリ側の記録は端末ロック解除中のみ読めるKeychainに保存します。強制終了で共有領域に公開鍵と暗号文が残ったときは再度準備して中止してください。ファイル共有にほかの個人ファイルは置かないでください。実データを使わない転送テストは `python -B -m unittest discover -s tests -p transfer_test.py` です。
+
+## 端末内の接続診断
 
 1. Release版を署名して導入し、PCから切り離します。デベロッパモードは有効のまま、信頼できるWi-Fiに接続し、VPNをオフにします。
-2. 「実機」で「接続を診断」を押します。ローカルネットワークの許可を求められたら許可します。初回が時間切れなら許可後に再試行します。許可画面が出ない場合も結果を記録します。
+2. 「実機」で「Bonjour・TCP診断」を押します。ローカルネットワークの許可を求められたら許可します。初回が時間切れなら許可後に再試行します。許可画面が出ない場合も結果を記録します。
 3. Bonjourの検出、ポート解決、IPv4・IPv6のTCP結果を記録します。失敗した段階より後の処理は未判定です。診断後は必要に応じてVPNを元に戻します。
-4. 必要に応じてVPNのオン・オフだけを変えて再診断します。「前回の結果を再表示」は通信を再試行しません。
+4. 必要に応じてVPNのオン・オフだけを変えて再診断します。「状態を再表示」は通信を再試行しません。
 
-[公開例](https://github.com/StikDebug/StikDebug/pull/480)のサービス種別を使い、[LocalCheck.swift](modules/location-session/ios/LocalCheck.swift) が [DNS-SDのLocalOnly](https://github.com/apple-oss-distributions/mDNSResponder/blob/main/mDNSShared/dns_sd.h) と lo0 を個別に調べます。片方以上で解決できたポートにだけ接続します。両者が異なるポートを返した場合は接続しません。接続先は 127.0.0.1 と ::1 です。各ソケットは結果取得後に閉じます。サービス名、アドレス、端末IDを結果として保存・送信しません。認証、DDI確認、位置送信は未実装なので、TCP成功時も認証セッションは未接続です。検出失敗だけでVPN必須とは判定できません。
+[公開例](https://github.com/StikDebug/StikDebug/pull/480)のサービス種別を使い、[LocalCheck.swift](modules/location-session/ios/LocalCheck.swift) が [DNS-SDのLocalOnly](https://github.com/apple-oss-distributions/mDNSResponder/blob/main/mDNSShared/dns_sd.h) と lo0 を個別に調べます。片方以上で解決できたポートにだけ接続します。両者が異なるポートを返した場合は接続しません。接続先は 127.0.0.1 と ::1 です。各ソケットは結果取得後に閉じます。サービス名、アドレス、端末IDを結果として保存・送信しません。診断単体は認証を行わないため、TCP成功時も認証セッションは未接続です。検出失敗だけでVPN必須とは判定できません。
 
 ## 通信の切り分け
 
@@ -22,11 +41,9 @@
 
 [公式v0.1.68](https://github.com/jkcoxson/idevice/releases/tag/v0.1.68) の idevice-xcframework-v0.1.68.zip を作業先外で検査しました。SHA-256 は `c9eccdd1942de756d746a2569d93302774ab0eff1cff314ec8118f768b3d8dc7` で、リリースAPIとLocSim指定値に一致しました。[前版からの変更](https://github.com/jkcoxson/idevice/compare/v0.1.67...v0.1.68)にはRPPairingのOPACK参照のデコード修正があります。
 
-実機用 ios-arm64 に libidevice_ffi.a と module IDevice のmodulemap、idevice.hがあります。ヘッダにはDVTの location_simulation_new / set / clear / free と別系統の lockdown_location_simulation_* が公開されています。[LocSimのSwift呼び出し例](https://github.com/Rockykln/locsim/blob/main/LocSim/Device/DeviceLink.swift)を参考に、まずDVT経路で接続を検証します。Swiftからのリンクと実行は未確認です。[MITライセンス](https://github.com/jkcoxson/idevice/blob/v0.1.68/LICENSE.txt)の著作権・許諾表示と、静的依存のライセンス一覧を同梱前に用意します。
+v0.3.0は配布済みバイナリの代わりに[同版のソース](https://github.com/jkcoxson/idevice/tree/v0.1.68)をチェックサム検証し、[変更差分](third_party/verify-only.patch)を適用して実機用XCFrameworkを生成します。標準の再ペアリング処理を呼ばず、認証済みトンネルでRSDとDVTの応答を確認します。タイムアウトはトンネル試行各15秒、DVT接続15秒です。[ライセンス一覧](third_party/IDevice-Licenses.txt)をIPAに含めます。
 
-次回は [DeviceTransport](modules/location-session/ios/Session.swift) に認証済み接続を渡す実装を追加します。発見 → TCP → 正規ペアリング認証 → トンネル・RSD → Developer Modeと対応DDIの確認 → DVT → 設定送信 → マップ実測 → 解除送信 → 復帰実測の順に、各段階を成功・失敗・未実施で記録します。Swiftの直列キューでハンドルを管理し、切断時に逆順で解放します。セッションが失われたときは解除を推定しません。
-
-ペアリング情報を扱う実装時は端末限定のKeychain保護、削除機能と信頼の取り消しを先に検証します。現版にはインポート機能がありません。秘密鍵、ペアリング資料、Apple認証情報、端末ID、実位置や移動履歴をプロジェクト、ログ、CI、チャットに残さないでください。
+秘密鍵、ペアリング資料、Apple認証情報、端末ID、実位置や移動履歴をプロジェクト、ログ、CI、チャットに残さないでください。
 
 ## Windows USB比較試験
 
