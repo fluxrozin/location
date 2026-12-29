@@ -10,7 +10,7 @@ curl --fail --silent --show-error --location --retry 3 \
   https://codeload.github.com/jkcoxson/idevice/tar.gz/v0.1.68 -o "$archive"
 echo "eb09df5481cc03bfd07e718c8e8fbebcf59bfb71d9ea12a78f7df9fdc37a2be6  $archive" | shasum -a 256 -c -
 tar -xzf "$archive" --strip-components=1
-patch -p1 < "$root/third_party/verify-only.patch"
+git apply --no-index --unidiff-zero -p1 < "$root/third_party/verify-only.patch"
 rustup target add aarch64-apple-ios
 export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path)"
 export IPHONEOS_DEPLOYMENT_TARGET=17.4
