@@ -21,7 +21,7 @@ plutil -lint "$app/Info.plist"
 [[ $(plutil -extract CFBundleIdentifier raw "$app/Info.plist") = jp.rozin.location ]]
 exe="$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
 test -x "$exe"
-lipo -verify_arch arm64 "$exe"
+lipo "$exe" -verify_arch arm64
 test -s "$app/main.jsbundle"
 check_links() {
   otool -L "$1" > links.txt
@@ -35,7 +35,7 @@ check_links "$exe"
 for framework in "$app"/Frameworks/*.framework; do
   [[ -d "$framework" ]] || continue
   binary="$framework/$(plutil -extract CFBundleExecutable raw "$framework/Info.plist")"
-  lipo -verify_arch arm64 "$binary"
+  lipo "$binary" -verify_arch arm64
   check_links "$binary"
 done
 ditto -c -k --keepParent --norsrc Payload Location.ipa

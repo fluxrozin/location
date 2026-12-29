@@ -24,9 +24,9 @@ SDK 55対応のExpo GoでQRを開きます。WSLからiPhoneへLAN経由で到�
 
 ## 未署名IPA
 
-[手動ワークフロー](.github/workflows/ios.yml) は既定ブランチへの反映後に Actions → Location IPA → Run workflow で実行できます。コミット・プッシュ・実行は保留です。Appleの認証情報は不要です。
+[Location IPA](https://github.com/fluxrozin/location/actions/workflows/ios.yml) の Run workflow から main を選んで手動実行します。Appleの認証情報は不要です。成功後は実行結果の Artifacts から Location-unsigned を取得します。
 
-非公開リポジトリでの[GitHub Freeの目安](https://docs.github.com/en/billing/reference/product-usage-included)は月2,000分、Artifact 500 MBです。[macOSの料金](https://docs.github.com/en/billing/reference/actions-runner-pricing)はLinuxと異なります。実行前に所有者のプラン、残枠、予算超過時の停止設定を確認します。無料での完走は未確認です。macOSジョブは45分上限、成果物は1日保持します。
+公開リポジトリで[無料の標準ランナー](https://docs.github.com/en/billing/concepts/product-billing/github-actions)を使用します。macOSジョブは45分上限で、成果物は1日保持します。既定は macos-26 です。混雑時は macos-26-intel も選択できます。どちらも出力は実機arm64向けです。
 
 [macos-26のイメージ](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)上でXcode 26.4.1、CocoaPods 1.16.2を選択します。Macで再現する場合は ios/ と build/ がない作業コピーで次を実行します。
 
@@ -37,7 +37,7 @@ gem install cocoapods -v 1.16.2 --no-document
 bash scripts/ipa.sh
 ```
 
-[スクリプト](scripts/ipa.sh)はPrebuild → pod install → Location.xcworkspaceとスキームの確認 → 実機Releaseビルド → 検査 → build/Location.ipa の順に進みます。既存の生成先がある場合は停止します。JS依存はpackage-lock.jsonで固定しています。初回のPod解決は未実施で、推移依存の完全固定には初回成功時のPodfile.lockの保管と次回以降の照合が残ります。
+[スクリプト](scripts/ipa.sh)はPrebuild → pod install → Location.xcworkspaceとスキームの確認 → 実機Releaseビルド → 検査 → build/Location.ipa の順に進みます。既存の生成先がある場合は停止します。JS依存はpackage-lock.jsonで固定しています。Podfile.lockはCIで生成するため、Podの推移依存はビルドごとに変わる可能性があります。
 
 ## Windowsから実機へ
 
