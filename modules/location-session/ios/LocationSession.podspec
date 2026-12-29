@@ -15,6 +15,5 @@ Pod::Spec.new do |s|
   s.frameworks = 'Security', 'SystemConfiguration'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'SWIFT_INCLUDE_PATHS' => '$(inherited) "$(PODS_TARGET_SRCROOT)/IDevice.xcframework/ios-arm64/Headers"'
   }
 end
