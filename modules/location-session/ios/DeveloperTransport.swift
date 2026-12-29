@@ -8,12 +8,16 @@ final class DeveloperTransport: DeviceTransport {
   private var adapter: OpaquePointer?
   private var handshake: OpaquePointer?
   private var server: OpaquePointer?
+  private var simulation: OpaquePointer?
   private(set) var family = ""
 
   init(store: PairingStore) { self.store = store }
   deinit { close() }
 
   func close() {
+    // The location channel borrows the server for its entire lifetime.
+    if let simulation { location_simulation_free(simulation) }
+    simulation = nil
     if let server { remote_server_free(server) }
     if let handshake { rsd_handshake_free(handshake) }
     if let adapter { adapter_free(adapter) }
@@ -80,6 +84,22 @@ final class DeveloperTransport: DeviceTransport {
     guard adapter != nil, handshake != nil else { throw SessionIssue("RSD未確立") }
   }
 
-  func send(latitude: Double, longitude: Double) throws { throw SessionIssue("位置送信は未実装です") }
-  func clear() throws { throw SessionIssue("位置解除は未実装です") }
+  private func locationChannel() throws -> OpaquePointer {
+    if let simulation { return simulation }
+    guard let server else { throw SessionIssue("DVT未接続") }
+    let error = location_simulation_new(server, &simulation)
+    try check(error, "位置サービスの開始")
+    guard let simulation else { throw SessionIssue("位置サービス未接続") }
+    return simulation
+  }
+
+  func send(latitude: Double, longitude: Double) throws {
+    let channel = try locationChannel()
+    try check(location_simulation_set(channel, latitude, longitude), "位置設定")
+  }
+
+  func clear() throws {
+    let channel = try locationChannel()
+    try check(location_simulation_clear(channel), "位置解除")
+  }
 }

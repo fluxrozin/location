@@ -109,3 +109,14 @@
 +                _ => 0,
 +            },
              IdeviceError::Heartbeat(e) => e.sub_code(),
+--- a/ffi/src/dvt/location_simulation.rs
++++ b/ffi/src/dvt/location_simulation.rs
+@@ -34 +34 @@
+-    let res = run_sync(async move { LocationSimulationClient::new(server).await });
++    let res = run_sync(async move { crate::run_global_timeout(move || LocationSimulationClient::new(server)).await });
+@@ -79 +79 @@
+-    let res = run_sync(async move { client.clear().await });
++    let res = run_sync(async move { crate::run_global_timeout(move || client.clear()).await });
+@@ -110 +110 @@
+-    let res = run_sync(async move { client.set(latitude, longitude).await });
++    let res = run_sync(async move { crate::run_global_timeout(move || client.set(latitude, longitude)).await });

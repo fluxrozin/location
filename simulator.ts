@@ -1,4 +1,8 @@
 export type Point = { latitude: number; longitude: number };
+export const stations = {
+  東京駅: { latitude: 35.681236, longitude: 139.767125 },
+  大阪駅: { latitude: 34.702485, longitude: 135.495951 },
+} as const;
 export type State = 'disconnected' | 'ready' | 'active' | 'unknown' | 'error';
 export type Route = 'direct' | 'vpn';
 export type Status = { state: State; message: string;
@@ -63,7 +67,7 @@ export class Controller {
       const before = await this.service.getStatus();
       if (action === 'refresh') return before;
       if (action === 'direct' || action === 'vpn') {
-        if (!this.service.selectRoute || before.state !== 'disconnected' || before.fingerprint) return before;
+        if (!this.service.selectRoute || !['disconnected', 'unknown'].includes(before.state) || before.fingerprint) return before;
         await this.service.selectRoute(action);
       } else if (action === 'prepareImport' || action === 'finishImport' ||
           action === 'cancelImport' || action === 'removePairing') {
@@ -79,7 +83,14 @@ export class Controller {
         await this.service.disconnect();
       } else {
         if (before.fingerprint) return before;
-        if (before.pairing && (action !== 'connect' || before.pairing !== 'stored')) return before;
+        if (before.pairing && before.pairing !== 'stored') return before;
+        if (typeof action === 'object' && (!Number.isFinite(action.latitude) ||
+            !Number.isFinite(action.longitude) || Math.abs(action.latitude) > 90 ||
+            Math.abs(action.longitude) > 180 || !this.service.setLocation)) return before;
+        if (before.pairing && before.state === 'unknown') {
+          if (action === 'clear') await this.service.clearLocation?.();
+          return await this.service.getStatus();
+        }
         if (!['ready', 'active'].includes(before.state)) {
           await this.service.connect();
           const connected = await this.service.getStatus();

@@ -55,8 +55,18 @@ final class Session {
   private var message = "Swift応答あり・未接続"
   private var pending = false
 
-  init(transport: DeviceTransport? = nil) {
+  private let defaults: UserDefaults?
+  private let recoveryKey = "location.pendingRoute"
+
+  init(transport: DeviceTransport? = nil, defaults: UserDefaults? = nil) {
     self.transport = transport
+    self.defaults = defaults
+    if let saved = defaults?.string(forKey: recoveryKey), let previous = ConnectionRoute(rawValue: saved) {
+      route = previous
+      pending = true
+      state = "unknown"
+      message = "前回の位置解除は未確認です。接続環境を戻し、解除してください"
+    }
     if transport == nil {
       message = "Swift応答あり・端末内の接続を診断できます"
     }
@@ -73,8 +83,13 @@ final class Session {
   }
 
   func selectRoute(_ value: String) {
-    guard state == "disconnected", let next = ConnectionRoute(rawValue: value), next != route else { return }
+    guard state == "disconnected" || state == "unknown", let next = ConnectionRoute(rawValue: value), next != route else { return }
     route = next
+    if pending {
+      defaults?.set(route.rawValue, forKey: recoveryKey)
+      message = "接続方式を変更しました。位置の解除が必要です"
+      return
+    }
     message = next == .vpn ? "外部VPNを選択しました" : "直接接続を選択しました"
   }
 
@@ -93,20 +108,19 @@ final class Session {
     catch { message = "取込操作に失敗しました。準備からやり直してください" }
   }
 
-  func connect() {
+  func connect(_ description: () -> String = { "接続済み" }) {
     guard state != "ready" && state != "active" else { return }
     guard let transport else { state = "error"; return }
     do {
       try transport.connect(route: route)
       results[route] = "DVT接続成功"
       state = pending ? "active" : "ready"
-      message = pending ? "再接続済み・解除が必要です" : "接続済み"
+      message = pending ? "再接続済み・解除が必要です" : description()
     } catch {
       disconnect()
-      if !pending {
-        message = (error as? SessionIssue)?.message ?? "接続に失敗しました"
-        results[route] = "接続　" + message
-      }
+      message = (error as? SessionIssue)?.message ?? "接続に失敗しました"
+      results[route] = "接続　" + message
+      if pending { message += "。復帰未確認・解除を再試行してください" }
     }
   }
 
@@ -115,21 +129,39 @@ final class Session {
           (-90...90).contains(lat), (-180...180).contains(lon),
           let transport, state == "ready" || state == "active" else { return }
     pending = true
+    defaults?.set(route.rawValue, forKey: recoveryKey)
     do {
       try transport.send(latitude: lat, longitude: lon)
       state = "active"
-      message = "設定を送信しました。マップで反映を確認してください"
-    } catch { disconnect() }
+      message = "設定送信済み（\(lat), \(lon)）。マップで反映を確認してください"
+    } catch { failedCommand(error) }
   }
 
   func clear() {
+    if state == "unknown" { connect() }
     guard let transport, state == "ready" || state == "active" else { return }
+    pending = true
+    defaults?.set(route.rawValue, forKey: recoveryKey)
     do {
       try transport.clear()
+      defaults?.removeObject(forKey: recoveryKey)
       pending = false
       state = "ready"
       message = "解除を送信しました。マップで復帰を確認してください"
-    } catch { disconnect() }
+    } catch { failedCommand(error) }
+  }
+
+  private func failedCommand(_ error: Error) {
+    disconnect()
+    let detail = (error as? SessionIssue)?.message ?? "通信失敗"
+    message = detail + "。復帰は未確認です。接続環境を確認し、解除を再試行してください"
+  }
+
+  func background() {
+    if state == "ready" { disconnect() }
+    if state == "active" {
+      message = "設定送信済み・現在の反映は未確認です。終了時は解除してください"
+    }
   }
 
   func disconnect() {

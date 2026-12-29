@@ -9,8 +9,13 @@ final class Stub: DeviceTransport {
     lastRoute = route
     if offline { throw Failure.offline }
   }
-  func send(latitude: Double, longitude: Double) throws {}
-  func clear() throws { if offline { throw Failure.offline } }
+  var sent: [[Double]] = []
+  var clears = 0
+  func send(latitude: Double, longitude: Double) throws {
+    if offline { throw SessionIssue("送信失敗") }
+    sent.append([latitude, longitude])
+  }
+  func clear() throws { if offline { throw Failure.offline }; clears += 1 }
   func close() {}
 }
 
@@ -71,3 +76,40 @@ precondition(comparison.status["directResult"] == "診断　直接成功")
 precondition(comparison.status["vpnResult"] == "DVT接続成功")
 comparison.resetResults()
 precondition(comparison.status["directResult"] == nil && comparison.status["vpnResult"] == nil)
+
+let suite = UUID().uuidString
+let defaults = UserDefaults(suiteName: suite)!
+defer { defaults.removePersistentDomain(forName: suite) }
+let phone = Stub()
+phone.offline = false
+let real = Session(transport: phone, defaults: defaults)
+real.selectRoute("vpn")
+real.connect()
+real.set(["latitude": .nan, "longitude": 0])
+real.set(["latitude": 0, "longitude": .infinity])
+precondition(phone.sent.isEmpty)
+real.set(["latitude": 35.681236, "longitude": 139.767125])
+real.background()
+precondition(real.status["state"] == "active" && phone.sent.count == 1)
+real.set(["latitude": 34.702485, "longitude": 135.495951])
+precondition(phone.sent.last == [34.702485, 135.495951])
+real.disconnect()
+let restored = Session(transport: phone, defaults: defaults)
+precondition(restored.status["state"] == "unknown" && restored.route == .vpn)
+restored.set(["latitude": 0, "longitude": 0])
+phone.offline = true
+restored.clear()
+precondition(restored.status["state"] == "unknown" && phone.clears == 0)
+phone.offline = false
+restored.clear()
+precondition(restored.status["state"] == "ready" && phone.clears == 1)
+precondition(phone.sent.count == 2 && phone.lastRoute == .vpn)
+precondition(Session(transport: phone, defaults: defaults).status["state"] == "disconnected")
+phone.offline = true
+restored.set(["latitude": 0, "longitude": 0])
+precondition(restored.status["state"] == "unknown")
+precondition(restored.status["message"]!.contains("送信失敗"))
+phone.offline = false
+restored.clear()
+restored.background()
+precondition(restored.status["state"] == "disconnected")

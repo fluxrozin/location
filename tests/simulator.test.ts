@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Controller, Mock, parsePoint } from '../simulator';
+import { Controller, Mock, parsePoint, stations } from '../simulator';
 
 const point = { latitude: -90, longitude: 180 };
 test('境界、負数、ゼロ', () => {
@@ -75,7 +75,7 @@ test('診断エラーに個別の端末情報を含めず再試行できる', as
   assert.equal((await c.run('diagnose'))?.state, 'disconnected');
 });
 
-test('USB取込と接続中の削除制限。実機には位置命令を送らない', async () => {
+test('USB取込と接続中の削除制限。未取込時には位置命令を送らない', async () => {
   const actions: string[] = [];
   let pairing: 'empty' | 'stored' = 'empty';
   let fingerprint: string | undefined;
@@ -94,8 +94,8 @@ test('USB取込と接続中の削除制限。実機には位置命令を送ら�
     async clearLocation() { actions.push('clear'); },
   };
   const c = new Controller(device);
-  for (const op of ['finishImport','connect','prepareImport','prepareImport','finishImport',
-    'prepareImport','connect','removePairing','diagnose',point,'clear','disconnect','removePairing'] as const)
+  for (const op of ['finishImport',point,'clear','connect','prepareImport','prepareImport','finishImport',
+    'prepareImport','connect','removePairing','diagnose','disconnect','removePairing'] as const)
     await c.run(op);
   assert.deepEqual(actions, ['prepare','finish','connect','disconnect','remove']);
 });
@@ -117,4 +117,27 @@ test('接続方式は未接続・取込待ちなしのときだけ変更可能',
   assert.equal((await c.run('direct'))?.route, 'vpn');
   status.state = 'disconnected';
   assert.equal((await c.run('direct'))?.route, 'direct');
+});
+
+test('保存済み実機だけに接続後に駅の座標を送り、復帰時は再送しない', async () => {
+  const calls: unknown[] = [];
+  const status: import('../simulator').Status = { state: 'disconnected', pairing: 'stored', message: '' };
+  const c = new Controller({
+    getStatus: async () => status,
+    connect: async () => { calls.push('connect'); status.state = 'ready'; },
+    disconnect: async () => {},
+    setLocation: async p => { calls.push(p); status.state = 'active'; },
+    clearLocation: async () => { calls.push('clear'); status.state = 'ready'; },
+  });
+  await c.run({ latitude: NaN, longitude: 0 });
+  await c.run({ latitude: 0, longitude: 181 });
+  assert.deepEqual(calls, []);
+  await c.run(stations.東京駅);
+  await c.run('refresh');
+  await c.run(stations.大阪駅);
+  status.state = 'unknown';
+  await c.run(stations.東京駅);
+  await c.run('clear');
+  assert.deepEqual(calls, ['connect', { latitude: 35.681236, longitude: 139.767125 },
+    { latitude: 34.702485, longitude: 135.495951 }, 'clear']);
 });
