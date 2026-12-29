@@ -32,8 +32,18 @@ struct SessionIssue: Error {
   }
 }
 
+enum ConnectionRoute: String {
+  case direct, vpn
+  var hosts: [String] {
+    switch self {
+    case .direct: return ["127.0.0.1", "::1"]
+    case .vpn: return ["10.7.0.1"]
+    }
+  }
+}
+
 protocol DeviceTransport {
-  func connect() throws
+  func connect(route: ConnectionRoute) throws
   func send(latitude: Double, longitude: Double) throws
   func clear() throws
   func close()
@@ -52,11 +62,28 @@ final class Session {
     }
   }
 
-  var status: [String: String] { ["state": state, "message": message] }
+  private(set) var route = ConnectionRoute.direct
+  private var results: [ConnectionRoute: String] = [:]
+
+  var status: [String: String] {
+    var info = ["state": state, "message": message, "route": route.rawValue]
+    info["directResult"] = results[.direct]
+    info["vpnResult"] = results[.vpn]
+    return info
+  }
+
+  func selectRoute(_ value: String) {
+    guard state == "disconnected", let next = ConnectionRoute(rawValue: value), next != route else { return }
+    route = next
+    message = next == .vpn ? "外部VPNを選択しました" : "直接接続を選択しました"
+  }
+
+  func resetResults() { results.removeAll() }
 
   func diagnose(_ check: () -> String) {
     guard state == "disconnected" else { return }
     message = check()
+    results[route] = "診断　" + message
   }
 
   func pairing(_ operation: () throws -> String) {
@@ -70,12 +97,16 @@ final class Session {
     guard state != "ready" && state != "active" else { return }
     guard let transport else { state = "error"; return }
     do {
-      try transport.connect()
+      try transport.connect(route: route)
+      results[route] = "DVT接続成功"
       state = pending ? "active" : "ready"
       message = pending ? "再接続済み・解除が必要です" : "接続済み"
     } catch {
       disconnect()
-      if !pending { message = (error as? SessionIssue)?.message ?? "接続に失敗しました" }
+      if !pending {
+        message = (error as? SessionIssue)?.message ?? "接続に失敗しました"
+        results[route] = "接続　" + message
+      }
     }
   }
 

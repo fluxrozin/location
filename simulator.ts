@@ -1,10 +1,15 @@
 export type Point = { latitude: number; longitude: number };
 export type State = 'disconnected' | 'ready' | 'active' | 'unknown' | 'error';
+export type Route = 'direct' | 'vpn';
 export type Status = { state: State; message: string;
   pairing?: 'empty' | 'stored' | 'unavailable';
   fingerprint?: string;
+  route?: Route;
+  directResult?: string;
+  vpnResult?: string;
 };
 export interface Simulator {
+  selectRoute?(route: Route): Promise<void>;
   diagnose?(): Promise<void>;
   prepareImport?(): Promise<void>;
   finishImport?(): Promise<void>;
@@ -45,7 +50,7 @@ export class Mock implements Simulator {
 }
 
 type PairAction = 'prepareImport' | 'finishImport' | 'cancelImport' | 'removePairing';
-export type Action = PairAction | 'diagnose' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
+export type Action = PairAction | Route | 'diagnose' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
 
 export class Controller {
   busy = false;
@@ -57,7 +62,10 @@ export class Controller {
     try {
       const before = await this.service.getStatus();
       if (action === 'refresh') return before;
-      if (action === 'prepareImport' || action === 'finishImport' ||
+      if (action === 'direct' || action === 'vpn') {
+        if (!this.service.selectRoute || before.state !== 'disconnected' || before.fingerprint) return before;
+        await this.service.selectRoute(action);
+      } else if (action === 'prepareImport' || action === 'finishImport' ||
           action === 'cancelImport' || action === 'removePairing') {
         if (before.state !== 'disconnected' || !this.service[action]) return before;
         if (action === 'prepareImport' && (before.pairing !== 'empty' || before.fingerprint)) return before;
@@ -65,11 +73,12 @@ export class Controller {
         if (action === 'removePairing' && before.pairing !== 'stored') return before;
         await this.service[action]();
       } else if (action === 'diagnose') {
-        if (!this.service.diagnose || before.state !== 'disconnected') return before;
+        if (before.fingerprint || !this.service.diagnose || before.state !== 'disconnected') return before;
         await this.service.diagnose();
       } else if (action === 'disconnect') {
         await this.service.disconnect();
       } else {
+        if (before.fingerprint) return before;
         if (before.pairing && (action !== 'connect' || before.pairing !== 'stored')) return before;
         if (!['ready', 'active'].includes(before.state)) {
           await this.service.connect();

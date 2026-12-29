@@ -4,7 +4,11 @@ enum Failure: Error { case offline }
 
 final class Stub: DeviceTransport {
   var offline = true
-  func connect() throws { if offline { throw Failure.offline } }
+  var lastRoute: ConnectionRoute?
+  func connect(route: ConnectionRoute) throws {
+    lastRoute = route
+    if offline { throw Failure.offline }
+  }
   func send(latitude: Double, longitude: Double) throws {}
   func clear() throws { if offline { throw Failure.offline } }
   func close() {}
@@ -50,3 +54,20 @@ precondition(SessionIssue.detail(1, 2) == "接続リセット")
 precondition(SessionIssue.detail(1, 3) == "送信先が切断済み")
 precondition(SessionIssue.detail(109, 0) == "時間切れ")
 precondition(SessionIssue.detail(103, 1) != SessionIssue.detail(1, 1))
+
+let comparison = Session(transport: stub)
+precondition(comparison.route.hosts == ["127.0.0.1", "::1"])
+comparison.diagnose { "直接成功" }
+comparison.selectRoute("example.com")
+precondition(comparison.route == .direct)
+comparison.selectRoute("vpn")
+precondition(comparison.route.hosts == ["10.7.0.1"])
+comparison.connect()
+precondition(stub.lastRoute == .vpn)
+comparison.selectRoute("direct")
+precondition(comparison.route == .vpn)
+comparison.disconnect()
+precondition(comparison.status["directResult"] == "診断　直接成功")
+precondition(comparison.status["vpnResult"] == "DVT接続成功")
+comparison.resetResults()
+precondition(comparison.status["directResult"] == nil && comparison.status["vpnResult"] == nil)

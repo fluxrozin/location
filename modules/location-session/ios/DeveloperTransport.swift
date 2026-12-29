@@ -31,7 +31,7 @@ final class DeveloperTransport: DeviceTransport {
     throw SessionIssue("\(step)・\(SessionIssue.detail(code, subcode))（\(code)/\(subcode)）")
   }
 
-  func connect() throws {
+  func connect(route: ConnectionRoute) throws {
     close()
     guard let bytes = try store.read() else { throw SessionIssue("先にUSBで取り込んでください") }
     var file: OpaquePointer?
@@ -42,13 +42,15 @@ final class DeveloperTransport: DeviceTransport {
     guard let file else { throw SessionIssue("ペアリング情報が無効です") }
     defer { rp_pairing_file_free(file) }
 
-    let port = try LocalCheck().servicePort()
+    let checkRoute = LocalCheck()
+    let port = try checkRoute.servicePort()
+    let index = try checkRoute.verifiedInterface(route)
     idevice_set_global_timeout(15)
     var failures: [String] = []
-    for host in ["127.0.0.1", "::1"] {
+    for host in route.hosts {
       let version = host == "::1" ? "IPv6" : "IPv4"
       do {
-        try open(host, port, file)
+        try open(host, port, file, index)
         family = version
         break
       } catch let failure as SessionIssue {
@@ -62,7 +64,7 @@ final class DeveloperTransport: DeviceTransport {
     guard server != nil else { throw SessionIssue("DVTセッションを取得できません") }
   }
 
-  private func open(_ host: String, _ port: UInt16, _ file: OpaquePointer) throws {
+  private func open(_ host: String, _ port: UInt16, _ file: OpaquePointer, _ index: UInt32) throws {
     var hints = addrinfo()
     hints.ai_socktype = SOCK_STREAM
     hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV
@@ -73,7 +75,7 @@ final class DeveloperTransport: DeviceTransport {
     defer { freeaddrinfo(first) }
     var stage: UInt8 = 0
     let error = location_verified_tunnel(first.pointee.ai_addr, first.pointee.ai_addrlen,
-                                         "Location", file, &stage, &adapter, &handshake)
+                                         "Location", file, index, &stage, &adapter, &handshake)
     try check(error, SessionIssue.stageName(stage))
     guard adapter != nil, handshake != nil else { throw SessionIssue("RSD未確立") }
   }

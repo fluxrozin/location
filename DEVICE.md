@@ -2,15 +2,15 @@
 
 個別の端末情報や試験結果は公開せず、末尾の表はローカルにコピーして記録してください。以下のOSSの報告は試験条件を決めるために使いました。DDIは同梱していません。
 
-## v0.3.1 USB取込と開発者セッション
+## v0.3.2 USB取込と開発者セッション
 
 旧版と同じ署名設定で上書きし「保存済み」と表示されたら、取込を省略して手順4に進みます。Keychainの既存記録は自動で上書きしません。
 
-「初期ハンドシェイク」はTCP接続後、既存のペアリング情報を検証する前の通信です。「ペアリング検証」は初期応答を受け取った後です。どちらも通信が途切れる可能性があります。コード1はソケットエラーです。v0.3.1では副コード1が受信途中の接続終了、2が接続リセット、3が切断後の送信、4が時間切れを示します。0は詳細不明です。これらの結果だけでは鍵の不一致を判定できません。
+「初期ハンドシェイク」はTCP接続後、既存のペアリング情報を検証する前の通信です。「ペアリング検証」は初期応答を受け取った後です。どちらも通信が途切れる可能性があります。コード1はソケットエラーです。v0.3.2では副コード1が受信途中の接続終了、2が接続リセット、3が切断後の送信、4が時間切れを示します。0は詳細不明です。これらの結果だけでは鍵の不一致を判定できません。
 
 所有者の許可を得たiPhoneと、その端末で信頼済みのWindows PCだけを使用します。アプリにPCの既存のRemotePairing認証情報を持たせるため、導入元と署名を確認してください。PC側での初回登録は別作業です。転送処理は自動ペアリングしません。
 
-1. [README](README.md)の手順で0.3.1を署名して導入します。USB接続は対象の1台だけにします。アプリの「実機 → USB取込を準備」を押し、画面を開いたままにします。
+1. [README](README.md)の手順で0.3.2を署名して導入します。USB接続は対象の1台だけにします。アプリの「実機 → USB取込を準備」を押し、画面を開いたままにします。
 2. Windows PowerShellでこのリポジトリのルートを開き、以下を実行します。下記のWindows USB比較試験と同じpymobiledevice3 11.84.0の環境を使います。
 
 ```powershell
@@ -19,9 +19,24 @@ $python = "$env:LOCALAPPDATA\LocationTest\Scripts\python.exe"
 ```
 
 3. iPhoneに表示された12桁の英数字をPCに入力します。転送完了を確認し、iPhoneで「転送後に取込」を押します。照合不一致や途中中断時は「中止」から準備し直します。コードやファイルを共有する必要はありません。
-4. 「保存済み」になったらUSBを抜き、Wi-Fi接続中に「認証してDVTに接続」を押します。最初はVPNオフ、その後に切断してVPNオンでも比較できます。既存の接続先はこの端末のIPv4、次にIPv6です。TCP、ペアリング認証、トンネルとRSD、DVTを区別して表示します。DVTで失敗する場合はデベロッパモードと下記のDDI準備状況を確認してください。
+4. 「保存済み」になったらUSBを抜き、Wi-Fi接続中に「認証してDVTに接続」を押します。初期設定の「直接」ではVPNをオフにし、この端末のIPv4、次にIPv6を試します。外部VPNの手順は下記を参照してください。TCP、ペアリング認証、トンネルとRSD、DVTを区別して表示します。DVTで失敗する場合はデベロッパモードと下記のDDI準備状況を確認してください。
 5. 「切断」またはバックグラウンド移行でハンドルを解放します。「状態を再表示」は保存済み状態の照会です。回線の生存確認には再接続を使います。位置の送信と解除はこの版の実機試験に含めません。
 6. 取り消すときは「切断 → ペアリング情報を削除」。アプリ再起動後に再び準備ボタンが表示されることを確認します。PCのペアリング記録とiPhone側の信頼は残ります。削除はアンインストールや署名変更の前に実行してください。
+
+### 外部ループバックVPNでの比較
+
+1. 信頼できるWi-Fiで通常のVPNを停止します。[StikDebug](https://github.com/StikDebug/StikDebug) が案内する [Clash Mi](https://apps.apple.com/jp/app/clash-mi/id6744321968) に、次のURLから設定を追加し、選択して開始します。設定は外部提供です。内容を確認してから利用してください。通常の通信は直接送信され、元のVPNの保護はありません。
+
+```text
+https://raw.githubusercontent.com/StikDebug/StikDebug/a70698fb4d720c8dfcbe98b444e28ebfb8fe2b36/loopback.yaml
+```
+
+2. Locationで「実機 → 外部VPN → Bonjour・TCP診断」を押します。「VPN端末内折り返し成功」「IPv4 TCP 成功」を確認したら「認証してDVTに接続」を押します。ペアリングは直接接続と共通です。方式別の直近の診断または接続結果はメモリ上に保持します。切断後も前回の結果は残ります。
+3. 確認後はLocationを切断し、Clash Miを停止して元のVPN設定に戻します。
+
+外部VPN方式は10.7.0.1固定です。診断時と認証時にそれぞれ、VPN経路とアプリの一時TCPポートへのランダム値の折り返しを確認します。確認できなければ開発者サービスへの通信を中止します。接続先ポートはBonjourで取得し、認証とトンネルのソケットは確認したVPNインターフェースに固定します。自動で別方式には切り替えません。折り返し確認はVPN提供元の信頼性を保証しません。
+
+### 転送時の注意
 
 転送はUSBファイル共有経由です。一時公開鍵のSHA-256先頭12桁を照合し、PCからは対応端末の署名鍵とホスト識別子をRSA-OAEP/SHA-256で包んで送ります。転送用の秘密鍵はメモリ内だけに保持し、アプリ側の記録は端末ロック解除中のみ読めるKeychainに保存します。強制終了で共有領域に公開鍵と暗号文が残ったときは再度準備して中止してください。ファイル共有にほかの個人ファイルは置かないでください。実データを使わない転送テストは `python -B -m unittest discover -s tests -p transfer_test.py` です。
 
@@ -32,7 +47,7 @@ $python = "$env:LOCALAPPDATA\LocationTest\Scripts\python.exe"
 3. Bonjourの検出、ポート解決、IPv4・IPv6のTCP結果を記録します。失敗した段階より後の処理は未判定です。診断後は必要に応じてVPNを元に戻します。
 4. 必要に応じてVPNのオン・オフだけを変えて再診断します。「状態を再表示」は通信を再試行しません。
 
-[公開例](https://github.com/StikDebug/StikDebug/pull/480)のサービス種別を使い、[LocalCheck.swift](modules/location-session/ios/LocalCheck.swift) が [DNS-SDのLocalOnly](https://github.com/apple-oss-distributions/mDNSResponder/blob/main/mDNSShared/dns_sd.h) と lo0 を個別に調べます。片方以上で解決できたポートにだけ接続します。両者が異なるポートを返した場合は接続しません。接続先は 127.0.0.1 と ::1 です。各ソケットは結果取得後に閉じます。サービス名、アドレス、端末IDを結果として保存・送信しません。診断単体は認証を行わないため、TCP成功時も認証セッションは未接続です。検出失敗だけでVPN必須とは判定できません。
+[公開例](https://github.com/StikDebug/StikDebug/pull/480)のサービス種別を使い、[LocalCheck.swift](modules/location-session/ios/LocalCheck.swift) が [DNS-SDのLocalOnly](https://github.com/apple-oss-distributions/mDNSResponder/blob/main/mDNSShared/dns_sd.h) と lo0 を個別に調べます。片方以上で解決できたポートにだけ接続します。両者が異なるポートを返した場合は接続しません。直接接続の宛先は 127.0.0.1 と ::1 です。各ソケットは結果取得後に閉じます。サービス名、アドレス、端末IDを結果として保存・送信しません。診断単体は認証を行わないため、TCP成功時も認証セッションは未接続です。検出失敗だけでVPN必須とは判定できません。
 
 ## 通信の切り分け
 
@@ -45,7 +60,7 @@ $python = "$env:LOCALAPPDATA\LocationTest\Scripts\python.exe"
 
 [公式v0.1.68](https://github.com/jkcoxson/idevice/releases/tag/v0.1.68) の idevice-xcframework-v0.1.68.zip を作業先外で検査しました。SHA-256 は `c9eccdd1942de756d746a2569d93302774ab0eff1cff314ec8118f768b3d8dc7` で、リリースAPIとLocSim指定値に一致しました。[前版からの変更](https://github.com/jkcoxson/idevice/compare/v0.1.67...v0.1.68)にはRPPairingのOPACK参照のデコード修正があります。
 
-v0.3.1は配布済みバイナリの代わりに[同版のソース](https://github.com/jkcoxson/idevice/tree/v0.1.68)をチェックサム検証し、[変更差分](third_party/verify-only.patch)を適用して実機用XCFrameworkを生成します。標準の再ペアリング処理を呼ばず、認証済みトンネルでRSDとDVTの応答を確認します。タイムアウトはトンネル試行各15秒、DVT接続15秒です。[ライセンス一覧](third_party/IDevice-Licenses.txt)をIPAに含めます。
+v0.3.2は配布済みバイナリの代わりに[同版のソース](https://github.com/jkcoxson/idevice/tree/v0.1.68)をチェックサム検証し、[変更差分](third_party/verify-only.patch)を適用して実機用XCFrameworkを生成します。標準の再ペアリング処理を呼ばず、認証済みトンネルでRSDとDVTの応答を確認します。タイムアウトはトンネル試行各15秒、DVT接続15秒です。[ライセンス一覧](third_party/IDevice-Licenses.txt)をIPAに含めます。
 
 秘密鍵、ペアリング資料、Apple認証情報、端末ID、実位置や移動履歴をプロジェクト、ログ、CI、チャットに残さないでください。
 

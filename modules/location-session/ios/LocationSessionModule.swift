@@ -19,8 +19,12 @@ public class LocationSessionModule: Module {
       }
       return status
     }.runOnQueue(queue)
+    AsyncFunction("selectRoute") { (value: String) in
+      if self.store.fingerprint == nil { self.session.selectRoute(value) }
+    }.runOnQueue(queue)
     AsyncFunction("diagnose") {
-      self.session.diagnose { LocalCheck().run() }
+      guard self.store.fingerprint == nil else { return }
+      self.session.diagnose { LocalCheck().run(route: self.session.route) }
     }.runOnQueue(queue)
     AsyncFunction("prepareImport") {
       self.session.pairing {
@@ -31,6 +35,7 @@ public class LocationSessionModule: Module {
     AsyncFunction("finishImport") {
       self.session.pairing {
         try self.store.receive()
+        self.session.resetResults()
         return "このiPhoneのKeychainに保存しました。USBを外して接続できます"
       }
     }.runOnQueue(queue)
@@ -43,10 +48,11 @@ public class LocationSessionModule: Module {
     AsyncFunction("removePairing") {
       self.session.pairing {
         try self.store.remove()
+        self.session.resetResults()
         return "このアプリのペアリング情報を削除しました"
       }
     }.runOnQueue(queue)
-    AsyncFunction("connect") { self.session.connect() }.runOnQueue(queue)
+    AsyncFunction("connect") { if self.store.fingerprint == nil { self.session.connect() } }.runOnQueue(queue)
     AsyncFunction("disconnect") { self.session.disconnect() }.runOnQueue(queue)
     OnAppEntersBackground {
       self.queue.async {

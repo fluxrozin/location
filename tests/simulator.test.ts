@@ -99,3 +99,22 @@ test('USB取込と接続中の削除制限。実機には位置命令を送ら�
     await c.run(op);
   assert.deepEqual(actions, ['prepare','finish','connect','disconnect','remove']);
 });
+
+test('接続方式は未接続・取込待ちなしのときだけ変更可能', async () => {
+  const status: import('../simulator').Status = { state: 'disconnected', message: '', route: 'direct' };
+  const c = new Controller({
+    getStatus: async () => status,
+    selectRoute: async route => { status.route = route; },
+    connect: async () => {}, disconnect: async () => {},
+  });
+  const first = c.run('vpn');
+  assert.equal(await c.run('direct'), undefined);
+  assert.equal((await first)?.route, 'vpn');
+  status.fingerprint = 'pending';
+  assert.equal((await c.run('direct'))?.route, 'vpn');
+  delete status.fingerprint;
+  status.state = 'ready';
+  assert.equal((await c.run('direct'))?.route, 'vpn');
+  status.state = 'disconnected';
+  assert.equal((await c.run('direct'))?.route, 'direct');
+});

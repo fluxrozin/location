@@ -33,12 +33,118 @@ final class LocalCheck {
     return port
   }
 
-  func run() -> String {
+  func run(route: ConnectionRoute) -> String {
     let (summary, port) = discover()
     guard let port else { return summary }
-    let v4 = tcp("127.0.0.1", port)
-    let v6 = tcp("::1", port)
-    return summary + "\nIPv4 TCP　\(v4)\nIPv6 TCP　\(v6)\n認証・位置変更は未実施"
+    do {
+      let index = try verifiedInterface(route)
+      let results = route.hosts.map { host in
+        let family = host == "::1" ? "IPv6" : "IPv4"
+        do {
+          let fd = try openTCP(host, port, index)
+          close(fd)
+          return "\(family) TCP　成功"
+        } catch {
+          return "\(family) TCP　" + ((error as? SessionIssue)?.message ?? "失敗")
+        }
+      }
+      let proof = index == 0 ? "" : "\nVPN端末内折り返し成功"
+      return summary + proof + "\n" + results.joined(separator: "\n") + "\n認証・位置変更は未実施"
+    } catch {
+      return summary + "\n" + ((error as? SessionIssue)?.message ?? "VPN確認失敗")
+    }
+  }
+
+  // UDP connect selects a local source without transmitting a datagram.
+  private func vpnIndex(_ host: String) throws -> UInt32 {
+    let missing = SessionIssue("VPN経路なし。ループバックVPNを開始してください")
+    let fd = socket(AF_INET, SOCK_DGRAM, 0)
+    guard fd >= 0 else { throw missing }
+    defer { close(fd) }
+    var target = sockaddr_in()
+    target.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    target.sin_family = sa_family_t(AF_INET)
+    target.sin_port = UInt16(9).bigEndian
+    guard inet_pton(AF_INET, host, &target.sin_addr) == 1 else { throw missing }
+    let result = withUnsafePointer(to: &target) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    guard result == 0 else { throw missing }
+    let source = try localAddress(fd).sin_addr.s_addr
+    var head: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&head) == 0, let head else { throw missing }
+    defer { freeifaddrs(head) }
+    var current: UnsafeMutablePointer<ifaddrs>? = head
+    while let item = current?.pointee {
+      current = item.ifa_next
+      guard item.ifa_flags & UInt32(IFF_UP) != 0,
+            let addr = item.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET),
+            String(cString: item.ifa_name).hasPrefix("utun") else { continue }
+      let ip = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
+      let index = if_nametoindex(item.ifa_name)
+      if ip == source && index != 0 { return index }
+    }
+    throw missing
+  }
+
+  private func localAddress(_ fd: Int32) throws -> sockaddr_in {
+    var local = sockaddr_in()
+    var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let result = withUnsafeMutablePointer(to: &local) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &size) }
+    }
+    guard result == 0 else { throw SessionIssue("VPN経路の取得失敗") }
+    return local
+  }
+
+  // A VPN interface alone is insufficient. Prove a round trip to a temporary
+  // listener before opening the Bonjour service. Never send pairing data here.
+  func verifiedInterface(_ route: ConnectionRoute) throws -> UInt32 {
+    guard route == .vpn else { return 0 }
+    let host = route.hosts[0]
+    let index = try vpnIndex(host)
+    let failure = SessionIssue("VPN端末内折り返し失敗。ループバック設定を確認してください")
+    let listener = socket(AF_INET, SOCK_STREAM, 0)
+    guard listener >= 0 else { throw failure }
+    defer { close(listener) }
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    let bound = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    guard bound == 0, listen(listener, 1) == 0, fcntl(listener, F_SETFL, O_NONBLOCK) == 0 else { throw failure }
+    let port = try localAddress(listener).sin_port.bigEndian
+    guard let client = try? openTCP(host, port, index) else { throw failure }
+    defer { close(client) }
+    var incoming = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+    guard poll(&incoming, 1, 3000) > 0 else { throw failure }
+    let peer = accept(listener, nil, nil)
+    guard peer >= 0 else { throw failure }
+    defer { close(peer) }
+    var enabled: Int32 = 1
+    let nonce = Array(UUID().uuidString.utf8)
+    guard setsockopt(peer, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size)) == 0,
+          send(peer, nonce, nonce.count, 0) == nonce.count else { throw failure }
+    var received = [UInt8](repeating: 0, count: nonce.count)
+    var offset = 0
+    let deadline = ProcessInfo.processInfo.systemUptime + 3
+    while offset < nonce.count {
+      var fd = pollfd(fd: client, events: Int16(POLLIN), revents: 0)
+      let ms = Int32((deadline - ProcessInfo.processInfo.systemUptime) * 1000)
+      guard ms > 0, poll(&fd, 1, ms) > 0 else { throw failure }
+      let count = received.withUnsafeMutableBytes { bytes in
+        recv(client, bytes.baseAddress!.advanced(by: offset), bytes.count - offset, 0)
+      }
+      guard count > 0 else { throw failure }
+      offset += count
+    }
+    guard received == nonce else { throw failure }
+    return index
   }
 
   private func lookup(interface: UInt32) -> String {
@@ -103,37 +209,44 @@ final class LocalCheck {
     }
   }
 
-  // No service-supplied hostnames, fallback ports or application data.
-  private func tcp(_ host: String, _ port: UInt16) -> String {
+  private func openTCP(_ host: String, _ port: UInt16, _ index: UInt32) throws -> Int32 {
     var hints = addrinfo()
     hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV
     hints.ai_socktype = SOCK_STREAM
     var first: UnsafeMutablePointer<addrinfo>?
     guard getaddrinfo(host, String(port), &hints, &first) == 0, let first else {
-      return "アドレス変換失敗"
+      throw SessionIssue("アドレス変換失敗")
     }
     defer { freeaddrinfo(first) }
     let address = first.pointee
     let socketFD = socket(address.ai_family, SOCK_STREAM, 0)
-    guard socketFD >= 0 else { return "ソケット作成失敗" }
-    defer { close(socketFD) }
-    guard fcntl(socketFD, F_SETFL, O_NONBLOCK) == 0 else { return "初期化失敗" }
-    if Darwin.connect(socketFD, address.ai_addr, address.ai_addrlen) == 0 { return "成功" }
+    guard socketFD >= 0 else { throw SessionIssue("ソケット作成失敗") }
+    var connected = false
+    defer { if !connected { close(socketFD) } }
+    if index != 0 {
+      var scope = index
+      guard setsockopt(socketFD, Int32(IPPROTO_IP), IP_BOUND_IF, &scope,
+                       socklen_t(MemoryLayout<UInt32>.size)) == 0 else {
+        throw SessionIssue("VPN経路の固定失敗")
+      }
+    }
+    guard fcntl(socketFD, F_SETFL, O_NONBLOCK) == 0 else { throw SessionIssue("初期化失敗") }
+    if Darwin.connect(socketFD, address.ai_addr, address.ai_addrlen) == 0 { connected = true; return socketFD }
     var code = errno
     if code == EINPROGRESS {
       var fd = pollfd(fd: socketFD, events: Int16(POLLOUT), revents: 0)
       let count = poll(&fd, 1, 3000)
-      if count == 0 { return "時間切れ" }
+      if count == 0 { throw SessionIssue("時間切れ") }
       var size = socklen_t(MemoryLayout<Int32>.size)
       guard count > 0, getsockopt(socketFD, SOL_SOCKET, SO_ERROR, &code, &size) == 0 else {
-        return "応答確認失敗"
+        throw SessionIssue("応答確認失敗")
       }
     }
     switch code {
-    case 0: return "成功"
-    case ECONNREFUSED: return "接続拒否"
-    case ETIMEDOUT: return "時間切れ"
-    default: return "失敗（errno \(code)）"
+    case 0: connected = true; return socketFD
+    case ECONNREFUSED: throw SessionIssue("接続拒否")
+    case ETIMEDOUT: throw SessionIssue("時間切れ")
+    default: throw SessionIssue("失敗（errno \(code)）")
     }
   }
 }

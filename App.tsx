@@ -75,7 +75,7 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
     </View>
     <Text style={s.notice}>{mock ? 'モック・端末の現在地は変わりません' : '開発者セッションの確認専用です。位置は変更しません。'}</Text>
     {!mock && <View style={s.card}>
-      <Text style={s.label}>ペアリング　v0.3.1</Text>
+      <Text style={s.label}>ペアリング　v0.3.2</Text>
       {status.pairing === 'stored' ? <>
         <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
         <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>
@@ -91,6 +91,21 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
           ? 'Keychainが利用できません。ロックと署名を確認してください。'
           : '初回はPCとUSBで接続して準備します。転送には専用のスクリプトを使います。'}</Text>
         <Button title="USB取込を準備" primary disabled={busy || !disconnected || status.pairing !== 'empty'} onPress={() => run('prepareImport')}/>
+      </>}
+    </View>}
+    {!mock && status.route && <View style={s.card}>
+      <Text style={s.label}>接続方式</Text>
+      <View style={s.row}>
+        <Button title="直接" primary={status.route === 'direct'} disabled={busy || !disconnected || !!status.fingerprint} onPress={() => run('direct')}/>
+        <Button title="外部VPN" primary={status.route === 'vpn'} disabled={busy || !disconnected || !!status.fingerprint} onPress={() => run('vpn')}/>
+      </View>
+      <Text style={s.result}>{status.route === 'vpn'
+        ? 'Clash Mi等で10.7.0.1のループバック設定を開始してください。通常のVPNは対象外です。'
+        : 'この端末のIPv4、IPv6の順に試します。'}</Text>
+      {(status.directResult || status.vpnResult) && <>
+        <Text style={s.label}>前回の結果（今回の起動中）</Text>
+        <Text style={s.result}>直接　{status.directResult ?? '未実施'}</Text>
+        <Text style={s.result}>外部VPN　{status.vpnResult ?? '未実施'}</Text>
       </>}
     </View>}
     {mock && <View style={s.card}>
@@ -113,7 +128,7 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
         {status.state === 'ready'
           ? <Button title="切断" disabled={busy} onPress={() => run('disconnect')}/>
           : <Button title="認証してDVTに接続" primary disabled={busy || !disconnected || status.pairing !== 'stored'} onPress={() => run('connect')}/>}
-        <Button title="Bonjour・TCP診断" disabled={busy || !native || !disconnected} onPress={() => run('diagnose')}/>
+        <Button title="Bonjour・TCP診断" disabled={busy || !native || !disconnected || !!status.fingerprint} onPress={() => run('diagnose')}/>
       </>}
       <View style={s.row}>
         <Button title={mock ? "再確認" : "状態を再表示"} disabled={busy || !controller} onPress={() => run('refresh')}/>

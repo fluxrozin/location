@@ -1,6 +1,40 @@
 --- a/ffi/src/tunnel_provider.rs
 +++ b/ffi/src/tunnel_provider.rs
-@@ -285,10 +285,2 @@
+@@ -31,0 +32,25 @@
++// Bind both developer sockets to the interface checked by Location.
++async fn location_connect(
++    addr: std::net::SocketAddr,
++    index: u32,
++) -> std::io::Result<tokio::net::TcpStream> {
++    use std::os::fd::AsRawFd;
++    if index == 0 {
++        return tokio::net::TcpStream::connect(addr).await;
++    }
++    let socket = tokio::net::TcpSocket::new_v4()?;
++    let result = unsafe {
++        libc::setsockopt(
++            socket.as_raw_fd(),
++            libc::IPPROTO_IP,
++            libc::IP_BOUND_IF,
++            (&index as *const u32).cast(),
++            std::mem::size_of::<u32>() as libc::socklen_t,
++        )
++    };
++    if result != 0 {
++        return Err(std::io::Error::last_os_error());
++    }
++    socket.connect(addr).await
++}
++
+@@ -38,0 +64 @@
++    interface_index: u32,
+@@ -45 +71 @@
+-    let tunnel_stream = run_global_timeout(|| tokio::net::TcpStream::connect(tunnel_addr))
++    let tunnel_stream = run_global_timeout(|| location_connect(tunnel_addr, interface_index))
+@@ -268 +294 @@
+-        finish_tunnel(&mut rpc, socket_addr).await
++        finish_tunnel(&mut rpc, socket_addr, 0).await
+@@ -285,10 +311,2 @@
 -/// `pairing_file` is used for pair-verify. If verification fails (typically
 -/// because the device has never been paired with this host) a full pair-setup
 -/// runs on the same connection and `pairing_file` is updated in place, so the
@@ -13,17 +47,18 @@
 -/// `pairing_file` is borrowed, not consumed.
 +/// Location: verify an existing record only. The caller supplies a writable
 +/// stage byte (0: TCP, 1: handshake, 2: verify, 3: tunnel/RSD). All pointers must be valid.
-@@ -296 +288 @@
+@@ -296 +314 @@
 -pub unsafe extern "C" fn tunnel_create_rppairing(
 +pub unsafe extern "C" fn location_verified_tunnel(
-@@ -301,2 +293 @@
+@@ -301,2 +319,2 @@
 -    pin_callback: Option<extern "C" fn(context: *mut c_void) -> *const c_char>,
 -    pin_context: *mut c_void,
++    interface_index: u32,
 +    stage: *mut u8,
-@@ -306 +297 @@
+@@ -306 +324 @@
 -    if addr.is_null()
 +    if stage.is_null() || addr.is_null()
-@@ -324,3 +315,4 @@
+@@ -324,3 +342,4 @@
 -    let ctx = PinCtx(pin_context);
 -
 -    let res = run_sync_local(async {
@@ -31,16 +66,22 @@
 +    *stage = 0;
 +
 +    let res = run_sync_local(async move { run_global_timeout(|| async move {
-@@ -334,2 +326,5 @@
+@@ -328 +347 @@
+-        let stream = run_global_timeout(|| tokio::net::TcpStream::connect(socket_addr))
++        let stream = run_global_timeout(|| location_connect(socket_addr, interface_index))
+@@ -334,5 +353,8 @@
 -        rpc.connect(rpf, async || get_pin(pin_callback, &ctx))
 -            .await?;
+-
+-        finish_tunnel(&mut rpc, socket_addr).await
+-    });
 +        *stage = 1;
 +        rpc.attempt_pair_verify().await?;
 +        *stage = 2;
 +        rpc.validate_pairing(rpf).await?;
 +        *stage = 3;
-@@ -338 +333 @@
--    });
++
++        finish_tunnel(&mut rpc, socket_addr, interface_index).await
 +    }).await });
 --- a/ffi/src/dvt/remote_server.rs
 +++ b/ffi/src/dvt/remote_server.rs
