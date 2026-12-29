@@ -2,6 +2,7 @@ export type Point = { latitude: number; longitude: number };
 export type State = 'disconnected' | 'ready' | 'active' | 'unknown' | 'error';
 export type Status = { state: State; message: string };
 export interface Simulator {
+  diagnose?(): Promise<void>;
   getStatus(): Promise<Status>;
   connect(): Promise<void>;
   setLocation(point: Point): Promise<void>;
@@ -36,7 +37,7 @@ export class Mock implements Simulator {
   }
 }
 
-export type Action = 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
+export type Action = 'diagnose' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
 
 export class Controller {
   busy = false;
@@ -48,7 +49,10 @@ export class Controller {
     try {
       const before = await this.service.getStatus();
       if (action === 'refresh') return before;
-      if (action === 'disconnect') {
+      if (action === 'diagnose') {
+        if (!this.service.diagnose || before.state !== 'disconnected') return before;
+        await this.service.diagnose();
+      } else if (action === 'disconnect') {
         await this.service.disconnect();
       } else {
         if (!['ready', 'active'].includes(before.state)) {
@@ -61,6 +65,7 @@ export class Controller {
       }
       return await this.service.getStatus();
     } catch {
+      if (action === 'diagnose') return { state: 'disconnected', message: '診断に失敗しました。再試行してください。' };
       return { state: 'unknown', message: '通信に失敗しました。再確認し、必要なら再接続して解除してください。' };
     } finally {
       this.busy = false;

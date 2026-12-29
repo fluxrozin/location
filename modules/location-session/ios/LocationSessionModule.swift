@@ -8,6 +8,9 @@ public class LocationSessionModule: Module {
   public func definition() -> ModuleDefinition {
     Name("LocationSession")
     AsyncFunction("getStatus") { self.session.status }.runOnQueue(queue)
+    AsyncFunction("diagnose") {
+      self.session.diagnose { LocalCheck().run() }
+    }.runOnQueue(queue)
     AsyncFunction("connect") { self.session.connect() }.runOnQueue(queue)
     AsyncFunction("setLocation") { (point: [String: Double]) in
       self.session.set(point)

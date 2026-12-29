@@ -16,12 +16,16 @@ final class Session {
   init(transport: DeviceTransport? = nil) {
     self.transport = transport
     if transport == nil {
-      state = "error"
-      message = "Swift応答あり・実機通信は未実装です"
+      message = "Swift応答あり・端末内の接続を診断できます"
     }
   }
 
   var status: [String: String] { ["state": state, "message": message] }
+
+  func diagnose(_ check: () -> String) {
+    guard transport == nil else { return }
+    message = check()
+  }
 
   func connect() {
     guard let transport else { state = "error"; return }

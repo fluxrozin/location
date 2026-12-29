@@ -12,7 +12,13 @@ final class Stub: DeviceTransport {
 
 let stub = Stub()
 let session = Session(transport: stub)
-precondition(Session().status["state"] == "error")
+let diagnostic = Session()
+diagnostic.diagnose { "TCP成功" }
+precondition(diagnostic.status["state"] == "disconnected")
+precondition(diagnostic.status["message"] == "TCP成功")
+diagnostic.diagnose { "検出失敗" }
+precondition(diagnostic.status["message"] == "検出失敗")
+session.diagnose { preconditionFailure("既存接続は診断しない") }
 session.connect()
 precondition(session.status["state"] == "disconnected")
 stub.offline = false

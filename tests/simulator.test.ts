@@ -50,3 +50,27 @@ test('接続不能なら設定を送らない', async () => {
   m.connect = async () => {};
   assert.equal((await new Controller(m).run(point))?.state, 'disconnected');
 });
+test('診断は明示操作のみ。接続や位置設定は開始せず復帰時も再実行しない', async () => {
+  let calls = 0;
+  class Diagnostic extends Mock {
+    async diagnose() { calls++; }
+  }
+  const c = new Controller(new Diagnostic());
+  await c.run('refresh');
+  assert.equal(calls, 0);
+  const first = c.run('diagnose');
+  assert.equal(await c.run('diagnose'), undefined);
+  assert.equal((await first)?.state, 'disconnected');
+  await c.run('refresh');
+  assert.equal(calls, 1);
+});
+test('診断エラーに個別の端末情報を含めず再試行できる', async () => {
+  class Diagnostic extends Mock {
+    async diagnose() { throw Error('secret'); }
+  }
+  const c = new Controller(new Diagnostic());
+  const failed = await c.run('diagnose');
+  assert.doesNotMatch(failed!.message, /secret/);
+  assert.equal(failed?.state, 'disconnected');
+  assert.equal((await c.run('diagnose'))?.state, 'disconnected');
+});

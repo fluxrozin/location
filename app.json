@@ -1,1 +1,17 @@
-{"expo":{"name":"Location","slug":"location","version":"0.1.0","ios":{"bundleIdentifier":"jp.rozin.location"}}}
+{
+  "expo": {
+    "name": "Location",
+    "slug": "location",
+    "version": "0.2.0",
+    "ios": {
+      "bundleIdentifier": "jp.rozin.location",
+      "buildNumber": "2",
+      "infoPlist": {
+        "NSBonjourServices": [
+          "_remotepairing._tcp"
+        ],
+        "NSLocalNetworkUsageDescription": "このiPhoneの開発者サービスを検出し、端末内の接続を診断します。"
+      }
+    }
+  }
+}

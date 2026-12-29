@@ -1,12 +1,21 @@
 # M1 調査と実機試験
 
-本人の機種、iOS、VPN、接続可否は未確認です。以下のOSSの報告は試験条件を決めるために使いました。コード、バイナリ、DDIは同梱していません。
+個別の端末情報や試験結果は公開せず、末尾の表はローカルにコピーして記録してください。以下のOSSの報告は試験条件を決めるために使いました。コード、バイナリ、DDIは同梱していません。
+
+## v0.2.0 端末内の接続診断
+
+1. Release版を署名して導入し、PCから切り離します。デベロッパモードは有効のまま、信頼できるWi-Fiに接続し、VPNをオフにします。
+2. 「実機」で「接続を診断」を押します。ローカルネットワークの許可を求められたら許可します。初回が時間切れなら許可後に再試行します。許可画面が出ない場合も結果を記録します。
+3. Bonjourの検出、ポート解決、IPv4・IPv6のTCP結果を記録します。失敗した段階より後の処理は未判定です。診断後は必要に応じてVPNを元に戻します。
+4. 必要に応じてVPNのオン・オフだけを変えて再診断します。「前回の結果を再表示」は通信を再試行しません。
+
+[公開例](https://github.com/StikDebug/StikDebug/pull/480)のサービス種別を使い、[LocalCheck.swift](modules/location-session/ios/LocalCheck.swift) が lo0 で通知されたポートにだけ接続します。接続先は 127.0.0.1 と ::1 です。各ソケットは結果取得後に閉じます。サービス名、アドレス、端末IDを結果として保存・送信しません。認証、DDI確認、位置送信は未実装なので、TCP成功時も認証セッションは未接続です。検出失敗だけでVPN必須とは判定できません。
 
 ## 通信の切り分け
 
 - [StikDebug](https://github.com/StikDebug/StikDebug) とその派生の [TLocation](https://github.com/truongkma/t-location) はiOS 17.4以降を対象とし、TLocationではペアリング、外部ループバックVPN、開始時のWi-Fi接続が前提です。両者はAGPL系です。TLocationの同梱静的ライブラリの正確な版は未確定です。[LocSim](https://github.com/Rockykln/locsim) も17.4以降を想定し、DDI未マウント時の準備とidevice v0.1.68の取得方法を記載しています。初回の比較対象を17.4以降とします。OSごとの採否は実測で決めます。
 - [LocalDevVPN #31](https://github.com/jkcoxson/LocalDevVPN/issues/31) のWi-Fiオフ・VPN接続中の追試では127.0.0.1へのTCP接続に成功しています。[Pinky](https://github.com/DIYgod/pinky/blob/main/docs/notes/standalone-phone.md) はIPv6の ::1 で拒否を記録し、トンネル経由で開発者サービスを利用しています。いずれもVPN無効で位置設定から解除まで成功した根拠にはなりません。
-- まずVPN無効で公開されたサービスの発見情報を使いIPv4とIPv6を別々に確認します。ポートは固定しません。失敗段階を記録し、同一条件で外部ループバックVPNに切り替えます。通常のインターネット向けVPNは比較対象外です。[Appleの機能表](https://developer.apple.com/help/account/reference/supported-capabilities-ios/)に照らし、Personal TeamでNetwork Extensionsの署名を前提にできないため内蔵VPNは除外します。現在のアプリは追加の権限を要求しません。将来Bonjourを使う場合はサービス宣言とローカルネットワーク許可を検証します。無料再署名後の権限と通信可否は未確認です。
+- まずVPN無効で公開されたサービスの発見情報を使いIPv4とIPv6を別々に確認します。ポートは固定しません。失敗段階を記録し、同一条件で外部ループバックVPNに切り替えます。通常のインターネット向けVPNは比較対象外です。[Appleの機能表](https://developer.apple.com/help/account/reference/supported-capabilities-ios/)に照らし、Personal TeamでNetwork Extensionsの署名を前提にできないため内蔵VPNは除外します。Bonjourのサービス宣言とローカルネットワーク利用目的をapp.jsonに記載しています。無料再署名後の権限と通信可否は未確認です。
 - [バックグラウンド実行](https://developer.apple.com/documentation/xcode/configuring-background-execution-modes)による常時接続は想定しません。復帰時はSwiftセッションの保持状態を照会します。現段階ではOSやマップへの反映は取得できません。
 
 ## ideviceの検査
