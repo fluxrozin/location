@@ -1,0 +1,49 @@
+# Location
+
+個人所有のiPhoneで模擬位置の反映を調べるための試作です。現在は座標入力とモック操作、Swiftへの状態照会まで実装しています。**この版では端末の位置は変わりません。** 実機通信は未接続で、位置情報の取得、履歴保存、ペアリング情報の読み込みも行いません。
+
+## WSLでの確認
+
+Node 22.22.0、npm、Expo SDK 55を使用します。プロジェクト直下で実行します。
+
+```sh
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npx expo install --check
+npx expo export --platform ios
+npm start
+```
+
+SDK 55対応のExpo GoでQRを開きます。WSLからiPhoneへLAN経由で到達できる必要があります。Expo Goの対応SDKが違う場合は下記Releaseを使います。[Expo Goと開発ビルド](https://docs.expo.dev/develop/)・[ローカルモジュール](https://docs.expo.dev/more/create-expo-module/)
+
+1. 起動時は実機モードです。Expo GoではSwiftモジュールなし、独自ビルドでは「Swift応答あり・実機通信は未実装です」が期待値です。後者はJSからSwiftまでの疎通のみを示します。
+2. 「モック」を選び、緯度 35.681236、経度 139.767125 を入力して「設定」。結果の座標を確認し、「解除」を2回押します。再度設定後に「切断」「接続」も確認します。モックはモードを離れると破棄されます。
+3. 空欄や範囲外を拒否し、0や負数を受け付けることを確認します。アプリ復帰時は状態だけを再照会します。
+
+## 未署名IPA
+
+[手動ワークフロー](.github/workflows/ios.yml) は既定ブランチへの反映後に Actions → Location IPA → Run workflow で実行できます。コミット・プッシュ・実行は保留です。Appleの認証情報は不要です。
+
+非公開リポジトリでの[GitHub Freeの目安](https://docs.github.com/en/billing/reference/product-usage-included)は月2,000分、Artifact 500 MBです。[macOSの料金](https://docs.github.com/en/billing/reference/actions-runner-pricing)はLinuxと異なります。実行前に所有者のプラン、残枠、予算超過時の停止設定を確認します。無料での完走は未確認です。macOSジョブは45分上限、成果物は1日保持します。
+
+[macos-26のイメージ](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)上でXcode 26.4.1、CocoaPods 1.16.2を選択します。Macで再現する場合は ios/ と build/ がない作業コピーで次を実行します。
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode_26.4.1.app/Contents/Developer
+npm ci
+gem install cocoapods -v 1.16.2 --no-document
+bash scripts/ipa.sh
+```
+
+[スクリプト](scripts/ipa.sh)はPrebuild → pod install → Location.xcworkspaceとスキームの確認 → 実機Releaseビルド → 検査 → build/Location.ipa の順に進みます。既存の生成先がある場合は停止します。JS依存はpackage-lock.jsonで固定しています。初回のPod解決は未実施で、推移依存の完全固定には初回成功時のPodfile.lockの保管と次回以降の照合が残ります。
+
+## Windowsから実機へ
+
+1. Actionsの Location-unsigned をダウンロードして外側のZIPだけ展開します。Windowsに[公式Sideloadly](https://sideloadly.io/)と同サイト指定のAppleドライバを導入します。所有者が許可した端末をUSB接続し、ロックを解除してPCを信頼します。
+2. 端末と Location.ipa を選択し、無料Apple Accountでローカル署名して導入します。認証情報はローカルの署名画面だけで扱います。必要に応じて「設定 → 一般 → VPNとデバイス管理」で開発元を信頼し、「プライバシーとセキュリティ → デベロッパモード」を有効にして再起動・承認します。
+3. PCを外し、Metroを止め、アプリを終了してホーム画面から再起動します。Swift応答とモックの設定・解除を再確認します。これがM0の合格条件です。
+4. [Apple Personal Team](https://developer.apple.com/support/compare-memberships/)では通常7日間、端末ごとに3アプリまでです。期限前に同じアカウントと署名設定で更新します。[自動更新](https://sideloadly.io/faq)にはPC側の常駐機能とUSBまたはWi-Fi接続が必要です。署名前のIDは jp.rozin.location です。再署名後の実際のBundle ID、上書き可否、データ維持を記録します。現版の入力値はメモリ内のみで、再起動後の消失は仕様です。
+
+[M1の調査・Windows比較・実機試験表](DEVICE.md)

@@ -1,0 +1,66 @@
+import Foundation
+
+protocol DeviceTransport {
+  func connect() throws
+  func send(latitude: Double, longitude: Double) throws
+  func clear() throws
+  func close()
+}
+
+final class Session {
+  private let transport: DeviceTransport?
+  private var state = "disconnected"
+  private var message = "Swift応答あり・未接続"
+  private var pending = false
+
+  init(transport: DeviceTransport? = nil) {
+    self.transport = transport
+    if transport == nil {
+      state = "error"
+      message = "Swift応答あり・実機通信は未実装です"
+    }
+  }
+
+  var status: [String: String] { ["state": state, "message": message] }
+
+  func connect() {
+    guard let transport else { state = "error"; return }
+    do {
+      try transport.connect()
+      state = pending ? "active" : "ready"
+      message = pending ? "再接続済み・解除が必要です" : "接続済み"
+    } catch {
+      disconnect()
+      if !pending { message = "接続に失敗しました" }
+    }
+  }
+
+  func set(_ point: [String: Double]) {
+    guard let lat = point["latitude"], let lon = point["longitude"],
+          (-90...90).contains(lat), (-180...180).contains(lon),
+          let transport, state == "ready" || state == "active" else { return }
+    pending = true
+    do {
+      try transport.send(latitude: lat, longitude: lon)
+      state = "active"
+      message = "設定を送信しました。マップで反映を確認してください"
+    } catch { disconnect() }
+  }
+
+  func clear() {
+    guard let transport, state == "ready" || state == "active" else { return }
+    do {
+      try transport.clear()
+      pending = false
+      state = "ready"
+      message = "解除を送信しました。マップで復帰を確認してください"
+    } catch { disconnect() }
+  }
+
+  func disconnect() {
+    guard let transport else { return }
+    transport.close()
+    state = pending ? "unknown" : "disconnected"
+    message = pending ? "復帰は未確認です。再接続して解除してください" : "切断しました"
+  }
+}

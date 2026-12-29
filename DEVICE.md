@@ -1,0 +1,54 @@
+# M1 調査と実機試験
+
+本人の機種、iOS、VPN、接続可否は未確認です。以下のOSSの報告は試験条件を決めるために使いました。コード、バイナリ、DDIは同梱していません。
+
+## 通信の切り分け
+
+- [StikDebug](https://github.com/StikDebug/StikDebug) とその派生の [TLocation](https://github.com/truongkma/t-location) はiOS 17.4以降を対象とし、TLocationではペアリング、外部ループバックVPN、開始時のWi-Fi接続が前提です。両者はAGPL系です。TLocationの同梱静的ライブラリの正確な版は未確定です。[LocSim](https://github.com/Rockykln/locsim) も17.4以降を想定し、DDI未マウント時の準備とidevice v0.1.68の取得方法を記載しています。初回の比較対象を17.4以降とします。OSごとの採否は実測で決めます。
+- [LocalDevVPN #31](https://github.com/jkcoxson/LocalDevVPN/issues/31) のWi-Fiオフ・VPN接続中の追試では127.0.0.1へのTCP接続に成功しています。[Pinky](https://github.com/DIYgod/pinky/blob/main/docs/notes/standalone-phone.md) はIPv6の ::1 で拒否を記録し、トンネル経由で開発者サービスを利用しています。いずれもVPN無効で位置設定から解除まで成功した根拠にはなりません。
+- まずVPN無効で公開されたサービスの発見情報を使いIPv4とIPv6を別々に確認します。ポートは固定しません。失敗段階を記録し、同一条件で外部ループバックVPNに切り替えます。通常のインターネット向けVPNは比較対象外です。[Appleの機能表](https://developer.apple.com/help/account/reference/supported-capabilities-ios/)に照らし、Personal TeamでNetwork Extensionsの署名を前提にできないため内蔵VPNは除外します。現在のアプリは追加の権限を要求しません。将来Bonjourを使う場合はサービス宣言とローカルネットワーク許可を検証します。無料再署名後の権限と通信可否は未確認です。
+- [バックグラウンド実行](https://developer.apple.com/documentation/xcode/configuring-background-execution-modes)による常時接続は想定しません。復帰時はSwiftセッションの保持状態を照会します。現段階ではOSやマップへの反映は取得できません。
+
+## ideviceの検査
+
+[公式v0.1.68](https://github.com/jkcoxson/idevice/releases/tag/v0.1.68) の idevice-xcframework-v0.1.68.zip を作業先外で検査しました。SHA-256 は `c9eccdd1942de756d746a2569d93302774ab0eff1cff314ec8118f768b3d8dc7` で、リリースAPIとLocSim指定値に一致しました。[前版からの変更](https://github.com/jkcoxson/idevice/compare/v0.1.67...v0.1.68)にはRPPairingのOPACK参照のデコード修正があります。
+
+実機用 ios-arm64 に libidevice_ffi.a と module IDevice のmodulemap、idevice.hがあります。ヘッダにはDVTの location_simulation_new / set / clear / free と別系統の lockdown_location_simulation_* が公開されています。[LocSimのSwift呼び出し例](https://github.com/Rockykln/locsim/blob/main/LocSim/Device/DeviceLink.swift)を参考に、まずDVT経路で接続を検証します。Swiftからのリンクと実行は未確認です。[MITライセンス](https://github.com/jkcoxson/idevice/blob/v0.1.68/LICENSE.txt)の著作権・許諾表示と、静的依存のライセンス一覧を同梱前に用意します。
+
+次回は [DeviceTransport](modules/location-session/ios/Session.swift) に認証済み接続を渡す実装を追加します。発見 → TCP → 正規ペアリング認証 → トンネル・RSD → Developer Modeと対応DDIの確認 → DVT → 設定送信 → マップ実測 → 解除送信 → 復帰実測の順に、各段階を成功・失敗・未実施で記録します。Swiftの直列キューでハンドルを管理し、切断時に逆順で解放します。セッションが失われたときは解除を推定しません。
+
+ペアリング情報を扱う実装時は端末限定のKeychain保護、削除機能と信頼の取り消しを先に検証します。現版にはインポート機能がありません。秘密鍵、ペアリング資料、Apple認証情報、端末ID、実位置や移動履歴をプロジェクト、ログ、CI、チャットに残さないでください。
+
+## Windows USB比較試験
+
+所有者の同意を得た1台だけを接続し、Appleドライバ、PCの信頼、デベロッパモードを確認します。位置依存のアプリに影響するためナビ等の利用中は避けます。以下は [pymobiledevice3 v11.84.0](https://github.com/doronz88/pymobiledevice3/tree/v11.84.0) の[コマンド定義](https://github.com/doronz88/pymobiledevice3/blob/v11.84.0/pymobiledevice3/cli/developer/dvt/simulate_location.py)に基づく未実行のPowerShell手順です。iOS 17.4以降を想定しています。
+
+```powershell
+py -3.12 -m venv "$env:LOCALAPPDATA\LocationTest"
+$python = "$env:LOCALAPPDATA\LocationTest\Scripts\python.exe"
+& $python -m pip install pymobiledevice3==11.84.0
+& $python -m pymobiledevice3 developer dvt simulate-location --help
+& $python -m pymobiledevice3 mounter auto-mount
+& $python -m pymobiledevice3 developer dvt simulate-location set -- 35.681236 139.767125
+```
+
+DDI準備にはダウンロードと端末へのマウントを伴う場合があります。失敗時は設定に進まず[トラブルシュート](https://github.com/doronz88/pymobiledevice3/blob/v11.84.0/docs/guides/troubleshooting.md)で対応OS・トンネル・DDIを確認します。設定中はコマンドを維持し「マップ」で現在地ボタンを押して青い点を確認します。Ctrl+C後、明示的に解除し青い点の復帰を確認します。
+
+```powershell
+& $python -m pymobiledevice3 developer dvt simulate-location clear
+```
+
+復帰不明なら同じ接続で解除を再試行し、必要なら端末を再起動して屋外等で再測位します。復帰を確認するまで判定は「状態不明」です。
+
+## 試験表
+
+位置情報サービスとマップの現在地許可を確認します。場所は試験地点名と一致・不一致だけを記録します。PC、Wi-Fi、インターネット、VPNは独立に記入します。単体試験は通信実装後に行います。
+
+| 機種・iOS | ビルド・署名 | PC・Wi-Fi・VPNの状態 | 操作 | 期待結果 | 実測結果・経過時間 | 判定・未解決点 |
+|---|---|---|---|---|---|---|
+| 未確認 | Release・無料署名予定 | PCなし・Wi-Fi/ネット/VPN未確認 | 終了→再起動→再確認 | Metroなしで起動、Swift応答 | 未実施 | M0未検証 |
+| 未確認 | 同一署名で更新予定 | PCあり・他未確認 | 再署名→起動 | ID、期限、上書き確認 | 未実施 | 永続データなし |
+| 未確認 | Windows比較 | USB・Wi-Fi/ネット/VPN未確認 | 東京駅→マップ→解除 | 青い点移動と復帰 | 未実施 | 単体判定から除外 |
+| 未確認 | 未確認 | PCなし・Wi-Fiあり・ネット未確認・VPNなし | localhost両系統で各段階を確認 | 認証、DVT、設定、反映、解除、復帰 | 未実施 | 失敗段階を記入 |
+| 未確認 | 未確認 | PCなし・Wi-Fiあり・ネット未確認・外部VPNあり | 同条件で再試験 | 同上 | 未実施 | VPN名と版を記入 |
+| 未確認 | 未確認 | PCなし・Wi-Fiなし・モバイル通信・VPN状態記入 | 切断→再接続→解除 | 不明表示と復旧確認 | 未実施 | 接続開始時と切替後を分離 |

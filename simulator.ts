@@ -1,0 +1,69 @@
+export type Point = { latitude: number; longitude: number };
+export type State = 'disconnected' | 'ready' | 'active' | 'unknown' | 'error';
+export type Status = { state: State; message: string };
+export interface Simulator {
+  getStatus(): Promise<Status>;
+  connect(): Promise<void>;
+  setLocation(point: Point): Promise<void>;
+  clearLocation(): Promise<void>;
+  disconnect(): Promise<void>;
+}
+
+export function parsePoint(lat: string, lon: string): Point | null {
+  const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+  if (![lat, lon].every(s => decimal.test(s.trim()))) return null;
+  const latitude = Number(lat), longitude = Number(lon);
+  return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
+    ? { latitude, longitude } : null;
+}
+
+export class Mock implements Simulator {
+  private status: Status = { state: 'disconnected', message: '操作を選んでください' };
+  async getStatus() { return this.status; }
+  async connect() {
+    if (this.status.state !== 'active')
+      this.status = { state: 'ready', message: 'モックに接続しました' };
+  }
+  async setLocation(point: Point) {
+    this.status = { state: 'active', message: `モック設定済み · ${point.latitude}, ${point.longitude}` };
+  }
+  async clearLocation() {
+    this.status = { state: 'ready', message: this.status.state === 'active'
+      ? 'モック設定を解除しました' : 'モック設定はありません' };
+  }
+  async disconnect() {
+    this.status = { state: 'disconnected', message: 'モックを終了しました' };
+  }
+}
+
+export type Action = 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
+
+export class Controller {
+  busy = false;
+  constructor(private service: Simulator) {}
+
+  async run(action: Action): Promise<Status | undefined> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      const before = await this.service.getStatus();
+      if (action === 'refresh') return before;
+      if (action === 'disconnect') {
+        await this.service.disconnect();
+      } else {
+        if (!['ready', 'active'].includes(before.state)) {
+          await this.service.connect();
+          const connected = await this.service.getStatus();
+          if (!['ready', 'active'].includes(connected.state)) return connected;
+        }
+        if (action === 'clear') await this.service.clearLocation();
+        if (typeof action === 'object') await this.service.setLocation(action);
+      }
+      return await this.service.getStatus();
+    } catch {
+      return { state: 'unknown', message: '通信に失敗しました。再確認し、必要なら再接続して解除してください。' };
+    } finally {
+      this.busy = false;
+    }
+  }
+}

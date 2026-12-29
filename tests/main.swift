@@ -1,0 +1,33 @@
+import Foundation
+
+enum Failure: Error { case offline }
+
+final class Stub: DeviceTransport {
+  var offline = true
+  func connect() throws { if offline { throw Failure.offline } }
+  func send(latitude: Double, longitude: Double) throws {}
+  func clear() throws { if offline { throw Failure.offline } }
+  func close() {}
+}
+
+let stub = Stub()
+let session = Session(transport: stub)
+precondition(Session().status["state"] == "error")
+session.connect()
+precondition(session.status["state"] == "disconnected")
+stub.offline = false
+session.connect()
+session.set(["latitude": 91, "longitude": 0])
+precondition(session.status["state"] == "ready")
+session.set(["latitude": 0, "longitude": -180])
+precondition(session.status["state"] == "active")
+session.disconnect()
+precondition(session.status["state"] == "unknown")
+session.connect()
+stub.offline = true
+session.clear()
+precondition(session.status["state"] == "unknown")
+stub.offline = false
+session.connect()
+session.clear()
+precondition(session.status["state"] == "ready")

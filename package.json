@@ -1,0 +1,25 @@
+{
+  "name": "location",
+  "private": true,
+  "version": "0.1.0",
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "node --import tsx tests/simulator.test.ts"
+  },
+  "dependencies": {
+    "expo": "55.0.32",
+    "react": "19.2.0",
+    "react-native": "0.83.10"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "@types/react": "19.2.10",
+    "eslint": "9.39.1",
+    "eslint-config-expo": "55.0.1",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3"
+  }
+}

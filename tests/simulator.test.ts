@@ -1,0 +1,52 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Controller, Mock, parsePoint } from '../simulator';
+
+const point = { latitude: -90, longitude: 180 };
+test('境界、負数、ゼロ', () => {
+  assert.deepEqual(parsePoint(' -90 ', '180'), point);
+  assert.deepEqual(parsePoint('90', '-180'), { latitude: 90, longitude: -180 });
+  assert.deepEqual(parsePoint('0', '-0.5'), { latitude: 0, longitude: -0.5 });
+});
+test('両欄の不正値と範囲外を拒否', () => {
+  for (const s of ['', '  ', 'NaN', '1x', '0xff', 'Infinity', '-Infinity', '9'.repeat(400), '181', '-181']) {
+    assert.equal(parsePoint(s, '0'), null);
+    assert.equal(parsePoint('0', s), null);
+  }
+  for (const s of ['90.001', '-90.001']) assert.equal(parsePoint(s, '1'), null);
+});
+test('設定連打と設定中の解除を拒否', async () => {
+  const c = new Controller(new Mock());
+  const first = c.run(point);
+  const second = c.run(point);
+  const clear = c.run('clear');
+  assert.equal(await second, undefined);
+  assert.equal(await clear, undefined);
+  assert.equal((await first)?.state, 'active');
+  assert.equal((await c.run('refresh'))?.state, 'active');
+});
+test('二重解除と切断後の再接続', async () => {
+  const c = new Controller(new Mock());
+  await c.run(point);
+  assert.equal((await c.run('clear'))?.state, 'ready');
+  assert.match((await c.run('clear'))!.message, /ありません/);
+  assert.equal((await c.run('disconnect'))?.state, 'disconnected');
+  assert.equal((await c.run('connect'))?.state, 'ready');
+});
+test('通信失敗時に詳細を出さず再試行可能', async () => {
+  const m = new Mock();
+  const c = new Controller(m);
+  m.connect = async () => { throw Error('secret'); };
+  const status = await c.run(point);
+  assert.equal(status?.state, 'unknown');
+  assert.doesNotMatch(status!.message, /secret/);
+  m.connect = Mock.prototype.connect;
+  assert.equal((await c.run(point))?.state, 'active');
+  m.clearLocation = async () => { throw Error(); };
+  assert.equal((await c.run('clear'))?.state, 'unknown');
+});
+test('接続不能なら設定を送らない', async () => {
+  const m = new Mock();
+  m.connect = async () => {};
+  assert.equal((await new Controller(m).run(point))?.state, 'disconnected');
+});
