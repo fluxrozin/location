@@ -1,3 +1,4 @@
+import { addPlace, decodeLibrary, emptyLibrary, key, place, record, validPoint } from '../places';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Controller, Mock, parsePoint, stations } from '../simulator';
@@ -164,4 +165,33 @@ test('復帰時は経路だけ確認し、状態不明でも診断と解除を�
   assert.equal(await c.run('clear'), undefined);
   assert.equal((await first)?.state, 'ready');
   assert.deepEqual(calls, ['resume', 'diagnose', 'clear']);
+});
+
+test('選択地点は小数6桁で揃え、同一座標のお気に入りを更新する', () => {
+  const p = place({ latitude: -12.12345622, longitude: 0 }, '  A  ');
+  assert.equal(key(p), '-12.123456, 0.000000');
+  assert.equal(p.name, 'A');
+  assert.deepEqual(addPlace([p], place(p, 'B'), 100), [{ ...p, name: 'B' }]);
+  assert.equal(validPoint({ latitude: NaN, longitude: 0 }), false);
+  assert.equal(validPoint({ latitude: -90, longitude: 180 }), true);
+});
+
+test('履歴は最新30地点、重複は先頭、記録停止中は変更しない', () => {
+  let lib = emptyLibrary;
+  for (let i = 0; i < 32; i++) lib = record(lib, place({ latitude: i, longitude: 0 }, ''));
+  assert.equal(lib.history.length, 30);
+  assert.equal(lib.history.at(-1)?.latitude, 2);
+  lib = record(lib, lib.history[5]);
+  assert.equal(lib.history.length, 30);
+  assert.equal(lib.history[0].latitude, 26);
+  const off = { ...lib, recording: false };
+  assert.equal(record(off, place(stations.東京駅, '東京駅')), off);
+  assert.deepEqual(decodeLibrary(JSON.stringify(off)), off);
+});
+
+test('初回と読込不能を区別し、不正な保存内容を拒否する', () => {
+  assert.deepEqual(decodeLibrary(''), emptyLibrary);
+  for (const data of [null, '{', '{}', JSON.stringify({ ...emptyLibrary, favorites: [null] }),
+    JSON.stringify({ ...emptyLibrary, history: [{ name: '', latitude: 0, longitude: 190 }] })])
+    assert.throws(() => decodeLibrary(data));
 });

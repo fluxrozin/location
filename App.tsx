@@ -1,9 +1,13 @@
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Keyboard, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Controller, Mock, parsePoint, stations, type Action, type Simulator, type Status } from './simulator';
+import { Alert, AppState, Keyboard, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Controller, Mock, type Action, type Simulator, type Status } from './simulator';
 
-const native = requireOptionalNativeModule<Simulator>('LocationSession');
+import { PlacePicker, PlaceList, type Places, type Tab } from './PlacePicker';
+import { record, type Place } from './places';
+import { usePlaces, type PlaceStorage } from './usePlaces';
+
+const native = requireOptionalNativeModule<Simulator & PlaceStorage>('LocationSession');
 const labels = { disconnected: '未接続', ready: '接続済み', active: '設定送信済み', unknown: '状態不明', error: '利用不可' };
 const missing: Status = { state: 'error', message: 'Swiftモジュールがありません。実機用ビルドで確認してください。' };
 
@@ -18,22 +22,18 @@ function Button({ title, onPress, disabled, primary = false }: {
 
 export default function App() {
   const [mock, setMock] = useState(false);
-  const [lat, setLat] = useState('');
-  const [lon, setLon] = useState('');
+  const places = usePlaces(native);
   return <SafeAreaView style={s.page}>
     <StatusBar barStyle="dark-content"/>
-    <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
-      <Text style={s.title}>Location</Text>
-      <Panel key={String(mock)} mock={mock} switchMode={() => setMock(!mock)}
-        lat={lat} lon={lon} setLat={setLat} setLon={setLon}/>
-    </ScrollView>
+    <Panel key={String(mock)} mock={mock} switchMode={() => setMock(!mock)} places={places}/>
   </SafeAreaView>;
 }
 
-function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
-  mock: boolean; switchMode: () => void; lat: string; lon: string;
-  setLat: (s: string) => void; setLon: (s: string) => void;
+function Panel({ mock, switchMode, places }: {
+  mock: boolean; switchMode: () => void; places: Places;
 }) {
+  const [tab, setTab] = useState<Tab>('地図');
+  const [selected, choose] = useState<Place | null>(null);
   const [controller] = useState(() => mock ? new Controller(new Mock()) : native && new Controller(native));
   const [status, update] = useState<Status>(controller ? { state: 'disconnected', message: '確認中' } : missing);
   const [operation, setOperation] = useState<Action | null>(null);
@@ -54,11 +54,13 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
     const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
     try {
       let result = await controller.run(action);
+      const sent = typeof action === "object" && result?.state === "active";
       if (resumePending.current) {
         resumePending.current = false;
         result = await controller.run('resume') ?? result;
       }
       if (result) update(result);
+      return sent;
     } finally {
       clearInterval(timer);
       setOperation(null);
@@ -83,11 +85,11 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
   const routeBlocked = busy || (!disconnected && !recovery) || !!status.fingerprint;
   const unavailable = blocked || (!mock && (status.pairing !== 'stored' || !!status.fingerprint));
   const cannotSet = unavailable || (!mock && recovery);
-  function move(point: typeof stations[keyof typeof stations]) {
+  async function move(item: Place) {
     Keyboard.dismiss();
-    setLat(String(point.latitude));
-    setLon(String(point.longitude));
-    void run(point);
+    if (cannotSet) return;
+    const sent = await run({ latitude: item.latitude, longitude: item.longitude });
+    if (sent && !mock) places.change(old => record(old, item));
   }
   function removePairing() {
     Alert.alert('ペアリング情報を削除しますか？', 'このアプリから削除します。PC側の記録とiPhone側の信頼設定は残ります。', [
@@ -95,101 +97,111 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
       { text: '削除', style: 'destructive', onPress: () => run('removePairing') },
     ]);
   }
-  function submit() {
-    Keyboard.dismiss();
-    const point = parsePoint(lat, lon);
-    if (point) void run(point);
-    else update({ ...status, message: '緯度は−90〜90、経度は−180〜180の半角数値で入力してください。' });
-  }
-
+  const clearTitle = operation === 'clear' ? '解除処理中…' : recovery && !mock ? '再接続して解除' : '解除';
   return <>
-    <View style={s.row}>
-      <Button title="実機" primary={!mock} disabled={busy} onPress={() => mock && switchMode()}/>
-      <Button title="モック" primary={mock} disabled={busy || (!mock && (!!status.fingerprint || (!disconnected && status.state !== 'error')))} onPress={() => !mock && switchMode()}/>
-    </View>
-    <Text style={s.notice}>{mock ? 'モック・端末の現在地は変わりません' : '実機の位置を変更します。他のアプリにも影響するため、使用後は必ず解除してください。'}</Text>
-    <View style={s.card}>
-      <Text style={s.label}>{mock ? '接続状態' : '認証セッション'}　{busy ? '処理中…' : labels[status.state]}</Text>
-      <Text style={s.result} accessibilityLiveRegion="polite">{feedback}</Text>
-      {!mock && <>
-        <Text style={s.result}>設定中はWi-FiとVPNの状態を維持し、マップの現在地で反映と解除を確認してください。</Text>
-        {status.state === 'active' || recovery ? null : status.state === 'ready'
-          ? <Button title="切断" disabled={busy} onPress={() => run('disconnect')}/>
-          : <Button title="認証してDVTに接続" primary disabled={busy || !disconnected || status.pairing !== 'stored'} onPress={() => run('connect')}/>}
-        {recovery && <Text style={s.notice}>外部VPNで失敗する場合はClash Miを再接続し、診断してから解除してください。</Text>}
-        <Button title="Bonjour・TCP診断" disabled={!native || routeBlocked} onPress={() => run('diagnose')}/>
-      </>}
+    <View style={s.banner}>
       <View style={s.row}>
-        <Button title={mock ? "再確認" : "状態を再表示"} disabled={busy || !controller} onPress={() => run('refresh')}/>
-        {mock && <Button title="接続" disabled={busy || !controller} onPress={() => run('connect')}/>}
-        {mock && <Button title="切断" disabled={blocked || status.state === 'disconnected'} onPress={() => run('disconnect')}/>}
-      </View>
-    </View>
-    {!mock && status.route && <View style={s.card}>
-      <Text style={s.label}>接続方式</Text>
-      <View style={s.row}>
-        <Button title="直接" primary={status.route === 'direct'} disabled={routeBlocked} onPress={() => run('direct')}/>
-        <Button title="外部VPN" primary={status.route === 'vpn'} disabled={routeBlocked} onPress={() => run('vpn')}/>
-      </View>
-      <Text style={s.result}>{status.route === 'vpn'
-        ? 'Clash Mi等で10.7.0.1のループバック設定を開始してください。通常のVPNは対象外です。'
-        : 'この端末のIPv4、IPv6の順に試します。'}</Text>
-    </View>}
-    <View style={s.card}>
-      <Text style={s.label}>駅をタップしてすぐに設定</Text>
-      <View style={s.row}>
-        <Button title="東京駅" disabled={cannotSet} onPress={() => move(stations.東京駅)}/>
-        <Button title="大阪駅" disabled={cannotSet} onPress={() => move(stations.大阪駅)}/>
-      </View>
-      <Text style={s.label}>緯度　−90 〜 90</Text>
-      <TextInput accessibilityLabel="緯度" style={s.input} keyboardType="numbers-and-punctuation"
-        placeholder="35.681236" value={lat} onChangeText={setLat} editable={!busy}/>
-      <Text style={s.label}>経度　−180 〜 180</Text>
-      <TextInput accessibilityLabel="経度" style={s.input} keyboardType="numbers-and-punctuation"
-        placeholder="139.767125" value={lon} onChangeText={setLon} editable={!busy}/>
-      <View style={s.row}>
-        <Button title="設定" primary disabled={cannotSet} onPress={submit}/>
-        <Button title={operation === 'clear' ? '解除処理中…' : recovery && !mock ? '再接続して解除' : '解除'} primary={!mock && (recovery || status.state === 'active')} disabled={unavailable} onPress={() => run('clear')}/>
-      </View>
-      {!mock && (operation === 'clear' || recovery || status.state === 'ready') &&
-        <Text style={recovery ? s.notice : s.result}>{feedback}</Text>}
-    </View>
-    {!mock && <View style={s.card}>
-      <Text style={s.label}>ペアリング　v0.4.1</Text>
-      {status.pairing === 'stored' ? <>
-        <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
-        <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>
-      </> : status.fingerprint ? <>
-        <Text style={s.result}>PCに入力する照合コード</Text>
-        <Text style={s.code}>{status.fingerprint}</Text>
-        <View style={s.row}>
-          <Button title="転送後に取込" primary disabled={busy} onPress={() => run('finishImport')}/>
-          <Button title="中止" disabled={busy} onPress={() => run('cancelImport')}/>
+        <View style={{ flex: 1 }}>
+          <Text style={s.title}>Location</Text>
+          <Text style={s.label}>{mock ? 'モック' : status.route === 'vpn' ? '実機・外部VPN' : '実機・直接'}　{busy ? '処理中' : labels[status.state]}</Text>
         </View>
-      </> : <>
-        <Text style={s.result}>{status.pairing === 'unavailable'
-          ? 'Keychainが利用できません。ロックと署名を確認してください。'
-          : '初回はPCとUSBで接続して準備します。転送には専用のスクリプトを使います。'}</Text>
-        <Button title="USB取込を準備" primary disabled={busy || !disconnected || status.pairing !== 'empty'} onPress={() => run('prepareImport')}/>
-      </>}
-    </View>}
-    {!mock && (status.directResult || status.vpnResult) && <View style={s.card}>
-        <Text style={s.label}>前回の結果（今回の起動中）</Text>
-        <Text style={s.result}>直接　{status.directResult ?? '未実施'}</Text>
-        <Text style={s.result}>外部VPN　{status.vpnResult ?? '未実施'}</Text>
-    </View>}
+        <Pressable accessibilityRole="button" disabled={unavailable} onPress={() => { Keyboard.dismiss(); void run('clear'); }}
+          style={[s.clear, unavailable && { opacity: 0.45 }]}>
+          <Text style={s.clearLabel}>{clearTitle}</Text>
+        </Pressable>
+      </View>
+      <Text style={s.notice} accessibilityLiveRegion="polite" numberOfLines={2}>{feedback}</Text>
+      <View style={s.row}>
+        {(['地図', 'お気に入り', '履歴', '接続'] as const).map(name =>
+          <Pressable accessibilityRole="tab" accessibilityState={{ selected: tab === name }} key={name}
+            onPress={() => { Keyboard.dismiss(); setTab(name); }} style={[s.tab, tab === name && s.primary]}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[s.tabText, tab === name && { color: 'white' }]}>{name}</Text>
+          </Pressable>)}
+      </View>
+      {places.error && <Text style={s.notice}>保存データを読み込めません。ロック解除後にアプリを開き直してください。</Text>}
+    </View>
+    {tab === '地図' && <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={s.body}>
+      {!mock && (status.pairing !== 'stored' || recovery) &&
+        <Pressable onPress={() => setTab('接続')}><Text style={s.action}>接続・ペアリングを確認する ›</Text></Pressable>}
+      <Text style={s.notice}>{mock ? 'モック・端末の現在地は変わりません' : '他のアプリにも影響します。使用後は解除してください。'}</Text>
+      <PlacePicker selected={selected} choose={choose} places={places} move={move} disabled={cannotSet} busy={busy}/>
+    </ScrollView>}
+    {(tab === 'お気に入り' || tab === '履歴') && <PlaceList places={places} history={tab === '履歴'}
+      choose={item => { choose(item); setTab('地図'); }}/>}
+    {tab === '接続' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}>
+      <View style={s.row}>
+        <Button title="実機" primary={!mock} disabled={busy} onPress={() => mock && switchMode()}/>
+        <Button title="モック" primary={mock} disabled={busy || (!mock && (!!status.fingerprint || (!disconnected && status.state !== 'error')))} onPress={() => !mock && switchMode()}/>
+      </View>
+      <Text style={s.notice}>{mock ? 'モック・端末の現在地は変わりません' : '実機の位置を変更します。他のアプリにも影響するため、使用後は必ず解除してください。'}</Text>
+      <View style={s.card}>
+        <Text style={s.label}>{mock ? '接続状態' : '認証セッション'}　{busy ? '処理中…' : labels[status.state]}</Text>
+        <Text style={s.result} accessibilityLiveRegion="polite">{feedback}</Text>
+        {!mock && <>
+          <Text style={s.result}>設定中はWi-FiとVPNの状態を維持し、マップの現在地で反映と解除を確認してください。</Text>
+          {status.state === 'active' || recovery ? null : status.state === 'ready'
+            ? <Button title="切断" disabled={busy} onPress={() => run('disconnect')}/>
+            : <Button title="認証してDVTに接続" primary disabled={busy || !disconnected || status.pairing !== 'stored'} onPress={() => run('connect')}/>}
+          {recovery && <Text style={s.notice}>外部VPNで失敗する場合はClash Miを再接続し、診断してから解除してください。</Text>}
+          <Button title="Bonjour・TCP診断" disabled={!native || routeBlocked} onPress={() => run('diagnose')}/>
+        </>}
+        <View style={s.row}>
+          <Button title={mock ? "再確認" : "状態を再表示"} disabled={busy || !controller} onPress={() => run('refresh')}/>
+          {mock && <Button title="接続" disabled={busy || !controller} onPress={() => run('connect')}/>}
+          {mock && <Button title="切断" disabled={blocked || status.state === 'disconnected'} onPress={() => run('disconnect')}/>}
+        </View>
+      </View>
+      {!mock && status.route && <View style={s.card}>
+        <Text style={s.label}>接続方式</Text>
+        <View style={s.row}>
+          <Button title="直接" primary={status.route === 'direct'} disabled={routeBlocked} onPress={() => run('direct')}/>
+          <Button title="外部VPN" primary={status.route === 'vpn'} disabled={routeBlocked} onPress={() => run('vpn')}/>
+        </View>
+        <Text style={s.result}>{status.route === 'vpn'
+          ? 'Clash Mi等で10.7.0.1のループバック設定を開始してください。通常のVPNは対象外です。'
+          : 'この端末のIPv4、IPv6の順に試します。'}</Text>
+      </View>}
+      {!mock && <View style={s.card}>
+        <Text style={s.label}>ペアリング　v0.5.0</Text>
+        {status.pairing === 'stored' ? <>
+          <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
+          <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>
+        </> : status.fingerprint ? <>
+          <Text style={s.result}>PCに入力する照合コード</Text>
+          <Text style={s.code}>{status.fingerprint}</Text>
+          <View style={s.row}>
+            <Button title="転送後に取込" primary disabled={busy} onPress={() => run('finishImport')}/>
+            <Button title="中止" disabled={busy} onPress={() => run('cancelImport')}/>
+          </View>
+        </> : <>
+          <Text style={s.result}>{status.pairing === 'unavailable'
+            ? 'Keychainが利用できません。ロックと署名を確認してください。'
+            : '初回はPCとUSBで接続して準備します。転送には専用のスクリプトを使います。'}</Text>
+          <Button title="USB取込を準備" primary disabled={busy || !disconnected || status.pairing !== 'empty'} onPress={() => run('prepareImport')}/>
+        </>}
+      </View>}
+      {!mock && (status.directResult || status.vpnResult) && <View style={s.card}>
+          <Text style={s.label}>前回の結果（今回の起動中）</Text>
+          <Text style={s.result}>直接　{status.directResult ?? '未実施'}</Text>
+          <Text style={s.result}>外部VPN　{status.vpnResult ?? '未実施'}</Text>
+      </View>}
+    </ScrollView>}
   </>;
 }
 
 const s = StyleSheet.create({
   code: { fontSize: 22, fontWeight: '700', color: '#095dcc', letterSpacing: 2 },
   page: { flex: 1, backgroundColor: '#f2f4f8' },
-  body: { padding: 20, gap: 14, maxWidth: 580, width: '100%', alignSelf: 'center' },
-  title: { fontWeight: '800', fontSize: 35, color: '#122338' },
+  body: { padding: 14, gap: 10, maxWidth: 580, width: '100%', alignSelf: 'center' },
+  banner: { backgroundColor: 'white', paddingHorizontal: 16, paddingVertical: 10, gap: 9 },
+  title: { fontWeight: '800', fontSize: 24, color: '#122338', marginBottom: 3 },
+  clear: { minWidth: 84, minHeight: 48, borderRadius: 14, paddingHorizontal: 12, backgroundColor: '#b23730', alignItems: 'center', justifyContent: 'center' },
+  clearLabel: { color: 'white', fontWeight: '700', fontSize: 16 },
+  tab: { flex: 1, minHeight: 40, backgroundColor: '#edf2f9', borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  tabText: { fontSize: 14, fontWeight: '600', color: '#26496c' },
   card: { backgroundColor: 'white', padding: 18, borderRadius: 20, gap: 12 },
   row: { flexDirection: 'row', gap: 8 },
   label: { color: '#344963', fontWeight: '600', fontSize: 15 },
-  input: { padding: 12, backgroundColor: '#f3f6fa', fontSize: 21, borderRadius: 10, color: '#122338', fontVariant: ['tabular-nums'] },
   notice: { color: '#854600', lineHeight: 21 },
   result: { color: '#253950', lineHeight: 23, fontSize: 16 },
   button: { flex: 1, backgroundColor: '#e1edff', minHeight: 46, justifyContent: 'center', alignItems: 'center', borderRadius: 12 },
