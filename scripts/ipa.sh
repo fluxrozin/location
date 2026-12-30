@@ -30,6 +30,9 @@ exe="$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
 test -x "$exe"
 lipo "$exe" -verify_arch arm64
 test -s "$app/main.jsbundle"
+[[ $(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$app/Info.plist") = AppIcon ]]
+test -s "$app/Assets.car"
+test -s "$app/AppIcon60x60@2x.png"
 check_links() {
   otool -L "$1" > links.txt
   while read -r lib _; do

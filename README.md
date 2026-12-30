@@ -1,8 +1,12 @@
 # Location
 
-個人所有のiPhoneで模擬位置の反映を調べるためのデバッグ用アプリです。v1.0.0はiOS 17.4以降の実機向けです。[実機手順](DEVICE.md)に従い、DVT経由で位置を設定・解除し、マップの現在地で確認します。**実機モードの「地図」タブにある駅ボタンはタップするとすぐに位置を送信します。他のアプリにも影響します。** UIだけを試す場合はモックを選んでください。
+個人所有のiPhoneで模擬位置の反映を調べるためのデバッグ用アプリです。v1.0.1はiOS 17.4以降の実機向けです。[実機手順](DEVICE.md)に従い、DVT経由で位置を設定・解除し、マップの現在地で確認します。**実機モードの「地図」タブにある駅ボタンはタップするとすぐに位置を送信します。他のアプリにも影響します。** UIだけを試す場合はモックを選んでください。
 
 「接続 → 詳細診断・継続性テスト」からDVTの応答確認と設定中の自動ロック防止を利用できます。表示する経過時間は設定の送信時刻を基準にしています。位置の継続はマップで確認してください。
+
+## v1.0.1
+
+アプリアイコンを、実位置と模擬位置を表す青と緑のリングに変更しました。
 
 ## v1.0.0 安定版
 
@@ -72,7 +76,7 @@ SDK 55対応のExpo GoでQRを開きます。WSLからiPhoneへLAN経由で到�
 
 [Location IPA](https://github.com/fluxrozin/location/actions/workflows/ios.yml) の Run workflow から main を選んで手動実行します。Appleの認証情報は不要です。成功後は実行結果の Artifacts から Location-unsigned を取得します。
 
-公開リポジトリで[無料の標準ランナー](https://docs.github.com/en/billing/concepts/product-billing/github-actions)を使用します。macOSジョブは45分上限で、成果物は1日保持します。既定は macos-26 です。混雑時は macos-26-intel も選択できます。どちらも出力は実機arm64向けです。
+非公開リポジトリでは実行前に無料枠の残量か超過課金の停止設定を確認し、[標準ランナー](https://docs.github.com/en/billing/concepts/product-billing/github-actions)を使用します。macOSジョブは45分上限で、成果物は1日保持します。既定は macos-26 です。混雑時は macos-26-intel も選択できます。どちらも出力は実機arm64向けです。
 
 [macos-26のイメージ](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md)上でXcode 26.4.1、CocoaPods 1.16.2を選択します。Macで再現する場合はRustのstableツールチェーン（rustup、cargo）、CMakeを用意し、 ios/ と build/ がない作業コピーで次を実行します。
 

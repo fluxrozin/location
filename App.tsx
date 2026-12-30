@@ -372,7 +372,7 @@ function Panel({ mock, switchMode, places, saved }: {
       </View>}
       </>}
       {!mock && <View style={s.card}>
-        <Text style={s.label}>ペアリング　v1.0.0</Text>
+        <Text style={s.label}>ペアリング　v1.0.1</Text>
         {status.pairing === 'stored' ? <>
           <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
           <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>
