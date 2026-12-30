@@ -2,10 +2,10 @@
   "expo": {
     "name": "Location",
     "slug": "location",
-    "version": "0.9.0",
+    "version": "1.0.0",
     "ios": {
       "bundleIdentifier": "jp.rozin.location",
-      "buildNumber": "18",
+      "buildNumber": "19",
       "infoPlist": {
         "NSMotionUsageDescription": "歩行連動とセンサー診断で歩数・距離・端末の動きを測ります。歩行連動では推定した地点をこの端末の模擬位置に反映します。",
         "NSLocationWhenInUseUsageDescription": "位置診断と、歩行連動の起点に現在地を選ぶときに使用します。開始すると選択地点をこの端末の模擬位置に設定します。",

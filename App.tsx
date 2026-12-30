@@ -7,7 +7,7 @@ import { MovementPanel } from './MovementPanel';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Keyboard, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Switch, Text, View } from 'react-native';
-import { Controller, Mock, elapsed, holdOptions, type Point, type Plan, type Hold, type HoldMinutes, type Action, type Simulator, type Status } from './simulator';
+import { Controller, Mock, elapsed, holdOptions, recoveryHint, type Point, type Plan, type Hold, type HoldMinutes, type Action, type Simulator, type Status } from './simulator';
 
 import { PlacePicker, PlaceList, type Places, type Tab } from './PlacePicker';
 import { record, type Place } from './places';
@@ -71,6 +71,8 @@ function Panel({ mock, switchMode, places, saved }: {
 }) {
   const [walkMode, setWalkMode] = useState(false);
   const [motion, setMotion] = useState(true);
+  const [history, showHistory] = useState(false);
+  const [details, showDetails] = useState(false);
   const [tab, setTab] = useState<Tab>('地図');
   const [points, setPoints] = useState<Point[]>([]);
   const [mode, setMode] = useState<Playback>('once');
@@ -103,7 +105,7 @@ function Panel({ mock, switchMode, places, saved }: {
     const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
     try {
       let result = await controller.run(action, hold, plan);
-      const sent = typeof action === "object" && result?.state === "active";
+      const sent = result?.pointSent === true;
       if (resumePending.current) {
         resumePending.current = false;
         result = await controller.run('resume') ?? result;
@@ -171,6 +173,8 @@ function Panel({ mock, switchMode, places, saved }: {
   const blocked = busy || !controller || status.state === 'error';
   const disconnected = status.state === 'disconnected';
   const recovery = status.state === 'unknown';
+  const hint = mock ? undefined : recoveryHint(status);
+  const diagnosticsOpen = details || (testing && !holding);
   const routeBlocked = busy || (!disconnected && !recovery) || !!status.fingerprint;
   const unavailable = blocked || (!mock && (status.pairing !== 'stored' || !!status.fingerprint));
   const cannotSet = moving || testing || unavailable || (!mock && recovery);
@@ -210,21 +214,28 @@ function Panel({ mock, switchMode, places, saved }: {
       {testing && <Text style={s.label}>{status.trialState === 'waiting' ? '開始待ち' : holding ? '位置維持中' : '診断中'}　{status.trialEnding}</Text>}
       {!testing && !!status.trial && status.state === 'active' &&
         <Text style={s.notice} numberOfLines={3}>{status.trial}</Text>}
+      {hint && <View style={s.confirm}>
+        <Text accessibilityLiveRegion="polite" style={s.notice}>位置解除は未確認です。{hint}</Text>
+        <View style={s.row}>
+          <Button title="状態を再確認" disabled={busy || !controller} onPress={() => run('refresh')}/>
+          {tab !== '接続' && <Button title="接続を確認" disabled={busy} onPress={() => setTab('接続')}/>}
+        </View>
+      </View>}
       {awaitingReturn && clearSince && <View style={s.confirm}>
-        <Elapsed since={clearSince} label="解除から"/>
-        <Text style={s.result}>マップの青い点が実位置に戻ったら、下のボタンで時刻を記録してください。</Text>
+        <Elapsed since={clearSince} label="マップで復帰を確認してください　解除から"/>
         <View style={s.row}>
           <Button title="実位置への復帰を確認した" primary disabled={busy} onPress={() => run('confirmReturn')}/>
         </View>
       </View>}
-      {status.confirmedAt && clearSince && <Text style={s.clock}>
+      {tab === '接続' && status.confirmedAt && clearSince && <Text style={s.clock}>
         解除から手動確認まで {elapsed(clearSince, Number(status.confirmedAt))}
       </Text>}
-      {status.health && status.state === 'active' &&
+      {status.health && status.state === 'active' && (tab === '接続' || status.health !== 'replied') &&
         <Text style={s.label}>DVT　{healthLabel[status.health]}・位置の維持は未確認</Text>}
-      <Text style={s.notice} accessibilityLiveRegion="polite" numberOfLines={2}>{feedback}</Text>
+      {(busy || tab !== '接続') &&
+        <Text style={s.notice} accessibilityLiveRegion="polite" numberOfLines={2}>{feedback}</Text>}
       <View style={s.row}>
-        {(['地図', '移動', 'お気に入り', '履歴', '診断', '接続'] as const).filter(name => !mock || name !== '診断').map(name =>
+        {(['地図', '移動', '地点', '診断', '接続'] as const).filter(name => !mock || name !== '診断').map(name =>
           <Pressable accessibilityRole="tab" accessibilityState={{ selected: tab === name }} key={name}
             onPress={() => { Keyboard.dismiss(); setTab(name); }} style={[s.tab, tab === name && s.primary]}>
             <Text numberOfLines={1} adjustsFontSizeToFit style={[s.tabText, tab === name && { color: 'white' }]}>{name}</Text>
@@ -259,15 +270,21 @@ function Panel({ mock, switchMode, places, saved }: {
       hold={autoStart ? { minutes, autoClear } : undefined}
       start={plan => run('startMovement', autoStart ? { minutes, autoClear } : undefined, plan)}/>}
     {tab === '地図' && <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={s.body}>
-      {!mock && (status.pairing !== 'stored' || recovery) &&
+      {!mock && !recovery && status.pairing !== 'stored' &&
         <Pressable onPress={() => setTab('接続')}><Text style={s.action}>接続・ペアリングを確認する ›</Text></Pressable>}
       <Text style={s.notice}>{mock ? 'モック・端末の現在地は変わりません' : '他のアプリにも影響します。使用後は解除してください。'}</Text>
       {autoStart && !mock && !testing &&
         <Text style={s.label}>設定と同時に{durationLabel(minutes)}維持・{autoClear ? '終了時に解除' : '手動解除'}</Text>}
       <PlacePicker selected={selected} choose={choose} places={places} move={move} disabled={cannotSet} busy={busy}/>
     </ScrollView>}
-    {(tab === 'お気に入り' || tab === '履歴') && <PlaceList places={places} history={tab === '履歴'}
-      choose={item => { choose(item); setTab('地図'); }}/>}
+    {tab === '地点' && <>
+      <View style={[s.row, { paddingHorizontal: 14, paddingTop: 10 }]}>
+        <Button title="お気に入り" primary={!history} disabled={false} onPress={() => showHistory(false)}/>
+        <Button title="履歴" primary={history} disabled={false} onPress={() => showHistory(true)}/>
+      </View>
+      <PlaceList key={String(history)} places={places} history={history}
+        choose={item => { choose(item); setTab('地図'); }}/>
+    </>}
     {tab === '接続' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}>
       <View style={s.row}>
         <Button title="実機" primary={!mock} disabled={busy} onPress={() => mock && switchMode()}/>
@@ -282,7 +299,6 @@ function Panel({ mock, switchMode, places, saved }: {
           {status.state === 'active' || recovery ? null : status.state === 'ready'
             ? <Button title="切断" disabled={busy} onPress={() => run('disconnect')}/>
             : <Button title="認証してDVTに接続" primary disabled={busy || !disconnected || status.pairing !== 'stored'} onPress={() => run('connect')}/>}
-          {recovery && <Text style={s.notice}>外部VPNで失敗する場合はClash Miを再接続し、診断してから解除してください。</Text>}
           <Button title="Bonjour・TCP診断" disabled={!native || routeBlocked} onPress={() => run('diagnose')}/>
         </>}
         <View style={s.row}>
@@ -310,6 +326,21 @@ function Panel({ mock, switchMode, places, saved }: {
             onPress={() => run('startHold', { minutes, autoClear })}/>}
         <Text style={s.notice}>開始後に「位置維持中」を確認してください。iOSによる中断や接続切れで自動解除できない場合があります。マップで復帰を確認してください。</Text>
       </View>}
+      {!mock && status.route && <View style={s.card}>
+        <Text style={s.label}>接続方式</Text>
+        <View style={s.row}>
+          <Button title="直接" primary={status.route === 'direct'} disabled={routeBlocked} onPress={() => run('direct')}/>
+          <Button title="外部VPN" primary={status.route === 'vpn'} disabled={routeBlocked} onPress={() => run('vpn')}/>
+        </View>
+        <Text style={s.result}>{status.route === 'vpn'
+          ? 'Clash Mi等で10.7.0.1のループバック設定を開始してください。通常のVPNは対象外です。'
+          : 'この端末のIPv4、IPv6の順に試します。'}</Text>
+      </View>}
+      {!mock && native && <Pressable accessibilityRole="button" accessibilityState={{ expanded: diagnosticsOpen }}
+        disabled={testing && !holding} style={s.disclosure} onPress={() => showDetails(!details)}>
+        <Text style={s.action}>詳細診断・継続性テスト　{diagnosticsOpen ? '−' : '＋'}</Text>
+      </Pressable>}
+      {diagnosticsOpen && <>
       {!mock && native && !holding && <View style={s.card}>
         <Text style={s.label}>バックグラウンド診断</Text>
         <Text style={s.result}>{!monitoring && !testing
@@ -339,18 +370,9 @@ function Panel({ mock, switchMode, places, saved }: {
         {times.some(([field]) => status[field]) &&
           <Button title="診断時刻を消去" disabled={busy || status.state === 'active' || recovery} onPress={() => run('resetTimeline')}/>}
       </View>}
-      {!mock && status.route && <View style={s.card}>
-        <Text style={s.label}>接続方式</Text>
-        <View style={s.row}>
-          <Button title="直接" primary={status.route === 'direct'} disabled={routeBlocked} onPress={() => run('direct')}/>
-          <Button title="外部VPN" primary={status.route === 'vpn'} disabled={routeBlocked} onPress={() => run('vpn')}/>
-        </View>
-        <Text style={s.result}>{status.route === 'vpn'
-          ? 'Clash Mi等で10.7.0.1のループバック設定を開始してください。通常のVPNは対象外です。'
-          : 'この端末のIPv4、IPv6の順に試します。'}</Text>
-      </View>}
+      </>}
       {!mock && <View style={s.card}>
-        <Text style={s.label}>ペアリング　v0.9.0</Text>
+        <Text style={s.label}>ペアリング　v1.0.0</Text>
         {status.pairing === 'stored' ? <>
           <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
           <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>
@@ -387,7 +409,8 @@ const s = StyleSheet.create({
   title: { fontWeight: '800', fontSize: 24, color: '#122338', marginBottom: 3 },
   clear: { minWidth: 84, minHeight: 48, borderRadius: 14, paddingHorizontal: 12, backgroundColor: '#b23730', alignItems: 'center', justifyContent: 'center' },
   clearLabel: { color: 'white', fontWeight: '700', fontSize: 16 },
-  tab: { flex: 1, minHeight: 40, backgroundColor: '#edf2f9', borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  disclosure: { padding: 14, backgroundColor: 'white', borderRadius: 14 },
+  tab: { flex: 1, minHeight: 44, backgroundColor: '#edf2f9', borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   tabText: { fontSize: 14, fontWeight: '600', color: '#26496c' },
   card: { backgroundColor: 'white', padding: 18, borderRadius: 20, gap: 12 },
   row: { flexDirection: 'row', gap: 8 },

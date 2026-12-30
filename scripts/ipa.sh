@@ -20,6 +20,8 @@ app=Payload/Location.app
 ditto DerivedData/Build/Products/Release-iphoneos/Location.app "$app"
 cp ../third_party/IDevice-Licenses.txt "$app/"
 plutil -lint "$app/Info.plist"
+[[ $(plutil -extract CFBundleShortVersionString raw "$app/Info.plist") = "$(node -p "require('../app.json').expo.version")" ]]
+[[ $(plutil -extract CFBundleVersion raw "$app/Info.plist") = "$(node -p "require('../app.json').expo.ios.buildNumber")" ]]
 [[ -n "$(plutil -extract NSLocationWhenInUseUsageDescription raw "$app/Info.plist")" ]]
 [[ -n "$(plutil -extract NSMotionUsageDescription raw "$app/Info.plist")" ]]
 [[ $(plutil -extract UIFileSharingEnabled raw "$app/Info.plist") = true ]]

@@ -51,6 +51,15 @@ export type Status = { state: State; message: string;
   directResult?: string;
   vpnResult?: string;
 };
+export function recoveryHint(status: Status): string | undefined {
+  if (status.state !== 'unknown') return;
+  if (status.pairing === 'unavailable') return 'iPhoneのロックを解除し、状態を再確認してください。';
+  if (status.pairing !== 'stored' || status.fingerprint) return '「接続」でペアリング状態を確認してください。';
+  return status.route === 'vpn'
+    ? 'Wi-FiとClash Miの接続を確認し、「再接続して解除」を押してください。'
+    : 'Wi-Fiを確認し、「再接続して解除」を押してください。';
+}
+
 export interface Simulator {
   prepareWalking?(): Promise<string>;
   startWalking?(point: Point, minutes: number, autoClear: boolean): Promise<void>;
@@ -66,7 +75,7 @@ export interface Simulator {
   selectRoute?(route: Route): Promise<void>;
   addListener?(name: 'onProgress', listener: (event: { stage: string }) => void): { remove(): void };
   startHold?(minutes: HoldMinutes, autoClear: boolean): Promise<void>;
-  setTimedLocation?(point: Point, minutes: HoldMinutes, autoClear: boolean): Promise<void>;
+  setTimedLocation?(point: Point, minutes: HoldMinutes, autoClear: boolean): Promise<boolean | void>;
   startTrial?(minutes: 5 | 30): Promise<void>;
   confirmReturn?(): Promise<void>;
   stopTrial?(): Promise<void>;
@@ -81,7 +90,7 @@ export interface Simulator {
   removePairing?(): Promise<void>;
   getStatus(): Promise<Status>;
   connect(): Promise<void>;
-  setLocation?(point: Point): Promise<void>;
+  setLocation?(point: Point): Promise<boolean | void>;
   clearLocation?(): Promise<void>;
   disconnect(): Promise<void>;
 }
@@ -120,7 +129,7 @@ export class Controller {
   busy = false;
   constructor(private service: Simulator) {}
 
-  async run(action: Action, hold?: Hold, plan?: Plan): Promise<Status | undefined> {
+  async run(action: Action, hold?: Hold, plan?: Plan): Promise<(Status & { pointSent?: boolean }) | undefined> {
     if (this.busy) return;
     this.busy = true;
     let before: Status | undefined;
@@ -246,8 +255,11 @@ export class Controller {
         }
         if (action === 'clear') await this.service.clearLocation?.();
         if (typeof action === 'object') {
-          if (hold) await this.service.setTimedLocation?.(action, hold.minutes, hold.autoClear);
-          else await this.service.setLocation?.(action);
+          const sent = hold
+            ? await this.service.setTimedLocation?.(action, hold.minutes, hold.autoClear)
+            : await this.service.setLocation?.(action);
+          const after = await this.service.getStatus();
+          return sent === true && after.state === 'active' ? { ...after, pointSent: true } : after;
         }
       }
       return await this.service.getStatus();

@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { decodeRoutes, estimate, routeLength } from "../routes";
 import { addPlace, decodeLibrary, emptyLibrary, key, place, record, validPoint } from '../places';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Controller, validPlan, type Status, Mock, elapsed, parsePoint, stations } from '../simulator';
+import { Controller, recoveryHint, validPlan, type Status, Mock, elapsed, parsePoint, stations } from '../simulator';
 
 const point = { latitude: -90, longitude: 180 };
 test('境界、負数、ゼロ', () => {
@@ -430,4 +431,64 @@ test('歩行連動は不正な起点・経路再生中・権限拒否時に位�
   status.movement = undefined;
   assert.equal((await controller.run({ walkFrom: point }))?.message, '権限なし');
   assert.equal(requests, 1);
+});
+
+test('解除未確認時だけ、接続方式とペアリング状態に合った復旧手順を案内する', () => {
+  const pending: Status = { state: 'unknown', message: '', route: 'vpn', pairing: 'stored' };
+  assert.match(recoveryHint(pending)!, /Clash Mi/);
+  assert.doesNotMatch(recoveryHint({ ...pending, route: 'direct' })!, /Clash Mi/);
+  assert.match(recoveryHint({ ...pending, pairing: 'unavailable' })!, /ロックを解除/);
+  assert.match(recoveryHint({ ...pending, pairing: 'empty' })!, /ペアリング/);
+  assert.equal(recoveryHint({ ...pending, state: 'ready' }), undefined);
+  assert.equal(recoveryHint({ ...pending, state: 'active' }), undefined);
+});
+
+test('ロック解除後の状態再確認では位置を再送せず、明示的な解除だけを実行する', async () => {
+  const status: Status = { state: 'unknown', pairing: 'unavailable', route: 'vpn', message: '' };
+  let clears = 0;
+  const controller = new Controller({
+    async getStatus() { return { ...status }; },
+    async connect() { assert.fail(); },
+    async setLocation() { assert.fail(); },
+    async clearLocation() { clears++; status.state = 'ready'; },
+    async disconnect() {},
+  });
+  await controller.run('clear');
+  status.pairing = 'stored';
+  const refreshed = await controller.run('refresh');
+  assert.equal(refreshed?.state, 'unknown');
+  assert.equal(refreshed?.pairing, 'stored');
+  assert.equal(clears, 0);
+  assert.equal((await controller.run('clear'))?.state, 'ready');
+  assert.equal(clears, 1);
+});
+
+test('以前の設定が有効でも今回の送信成功時だけ履歴の対象にする', async () => {
+  const status: Status = { state: 'active', pairing: 'stored', message: '' };
+  let accepted = false;
+  const controller = new Controller({
+    async getStatus() { return status; },
+    async connect() { assert.fail(); },
+    async disconnect() { assert.fail(); },
+    async setLocation() { return accepted; },
+    async setTimedLocation() { return accepted; },
+  });
+  for (const hold of [undefined, { minutes: 5, autoClear: true } as const]) {
+    accepted = true;
+    assert.equal((await controller.run(point, hold))?.pointSent, true);
+    accepted = false;
+    assert.equal((await controller.run(point, hold))?.pointSent, undefined);
+  }
+});
+
+test('アプリ、依存関係、実機表示、USB取込の版が一致する', () => {
+  const read = (file: string) => readFileSync(file, 'utf8');
+  const { version } = JSON.parse(read('app.json')).expo;
+  assert.equal(JSON.parse(read('package.json')).version, version);
+  const lock = JSON.parse(read('package-lock.json'));
+  assert.equal(lock.version, version);
+  assert.equal(lock.packages[''].version, version);
+  assert.ok(read('modules/location-session/ios/LocationSession.podspec').includes("s.version = '" + version + "'"));
+  assert.ok(read('App.tsx').includes('ペアリング　v' + version + '<'));
+  assert.ok(read('scripts/transfer.py').includes('"' + version + '"'));
 });

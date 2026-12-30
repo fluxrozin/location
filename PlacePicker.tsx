@@ -13,7 +13,7 @@ export const MapView = service && requireNativeView<ViewProps & {
 }>('LocationSession');
 
 export type Places = ReturnType<typeof usePlaces>;
-export type Tab = '診断' | '移動' | '地図' | 'お気に入り' | '履歴' | '接続';
+export type Tab = '診断' | '移動' | '地図' | '地点' | '接続';
 
 function Search({ choose }: { choose: (item: Place) => void }) {
   const [query, setQuery] = useState('');
@@ -70,6 +70,7 @@ export function PlacePicker({ selected, choose, places, move, disabled, busy }: 
   const [lon, setLon] = useState(selected ? String(selected.longitude) : '');
   const [focus, setFocus] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [expanded, expand] = useState(!MapView);
   const [editing, setEditing] = useState(false);
   const { library, loaded, change } = places;
   const saved = selected && library.favorites.find(p => key(p) === key(selected));
@@ -110,6 +111,19 @@ export function PlacePicker({ selected, choose, places, move, disabled, busy }: 
         <Text style={s.link}>{saved ? '★ 編集' : '☆ 保存'}</Text>
       </Pressable>
     </View>
+    {MapView && <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+      style={s.toggle} onPress={() => {
+        Keyboard.dismiss();
+        if (expanded && editing) {
+          setLat(selected ? String(selected.latitude) : '');
+          setLon(selected ? String(selected.longitude) : '');
+          setEditing(false);
+        }
+        expand(!expanded);
+      }}>
+      <Text style={s.link}>{expanded ? (editing ? '入力を取り消して閉じる' : '座標入力を閉じる') : '緯度・経度を入力'}</Text>
+    </Pressable>}
+    {expanded && <>
     <Text style={s.hint}>座標入力　緯度 / 経度</Text>
     <View style={s.row}>
       <TextInput style={s.input} accessibilityLabel="緯度" placeholder="緯度" value={lat}
@@ -121,7 +135,8 @@ export function PlacePicker({ selected, choose, places, move, disabled, busy }: 
       </Pressable>
     </View>
     {editing && !point && <Text style={s.hint}>緯度は−90〜90、経度は−180〜180で入力してください。</Text>}
-    <Pressable disabled={disabled || !point} style={[s.send, (disabled || !point) && s.dim]}
+    </>}
+    <Pressable accessibilityRole="button" disabled={disabled || !point} style={[s.send, (disabled || !point) && s.dim]}
       onPress={() => {
         if (!point || busy) return;
         const item = !editing && selected ? selected : place(point, '入力座標');
@@ -132,7 +147,7 @@ export function PlacePicker({ selected, choose, places, move, disabled, busy }: 
     </Pressable>
     <Text style={s.hint}>ワンタップで設定</Text>
     <View style={s.row}>
-      {Object.entries(stations).map(([name, p]) => <Pressable key={name} disabled={disabled}
+      {Object.entries(stations).map(([name, p]) => <Pressable key={name} accessibilityRole="button" accessibilityLabel={name + "にすぐ設定"} disabled={disabled}
         style={[s.chip, s.grow, disabled && s.dim]} onPress={() => {
           const item = place(p, name);
           show(item);
@@ -179,6 +194,7 @@ const s = StyleSheet.create({
   line: { paddingVertical: 12, borderBottomColor: '#dce4ed', borderBottomWidth: StyleSheet.hairlineWidth },
   input: { flex: 1, padding: 11, borderRadius: 12, backgroundColor: 'white', color: '#142a43', fontSize: 16 },
   map: { height: 290, width: '100%', borderRadius: 18, overflow: 'hidden' },
+  toggle: { minHeight: 44, justifyContent: 'center' },
   chip: { minHeight: 44, paddingHorizontal: 13, justifyContent: 'center', alignItems: 'center', backgroundColor: '#e0ebfa', borderRadius: 12 },
   title: { color: '#152e49', fontSize: 17, fontWeight: '600' },
   hint: { color: '#52647a', fontSize: 14, lineHeight: 20 },
