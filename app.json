@@ -2,11 +2,12 @@
   "expo": {
     "name": "Location",
     "slug": "location",
-    "version": "0.8.0",
+    "version": "0.8.1",
     "ios": {
       "bundleIdentifier": "jp.rozin.location",
-      "buildNumber": "15",
+      "buildNumber": "16",
       "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "位置診断中に、模擬位置の設定前・設定中・解除後で取得位置の変化を比較します。測定座標は保存・送信しません。",
         "UIBackgroundModes": ["processing"],
         "BGTaskSchedulerPermittedIdentifiers": ["jp.rozin.location.dvtTrial", "jp.rozin.location.*"],
         "NSBonjourServices": [

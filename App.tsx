@@ -1,3 +1,4 @@
+import { ProbePanel, type ProbeService } from './ProbePanel';
 import { useRoutes, type RouteStorage } from './useRoutes';
 import type { Playback } from './routes';
 import { MovementPanel } from './MovementPanel';
@@ -10,7 +11,7 @@ import { PlacePicker, PlaceList, type Places, type Tab } from './PlacePicker';
 import { record, type Place } from './places';
 import { usePlaces, type PlaceStorage } from './usePlaces';
 
-const native = requireOptionalNativeModule<Simulator & PlaceStorage & RouteStorage>('LocationSession');
+const native = requireOptionalNativeModule<Simulator & PlaceStorage & RouteStorage & ProbeService>('LocationSession');
 const labels = { disconnected: '未接続', ready: '接続済み', active: '設定送信済み', unknown: '状態不明', error: '利用不可' };
 const missing: Status = { state: 'error', message: 'Swiftモジュールがありません。実機用ビルドで確認してください。' };
 
@@ -218,7 +219,7 @@ function Panel({ mock, switchMode, places, saved }: {
         <Text style={s.label}>DVT　{healthLabel[status.health]}・位置の維持は未確認</Text>}
       <Text style={s.notice} accessibilityLiveRegion="polite" numberOfLines={2}>{feedback}</Text>
       <View style={s.row}>
-        {(['地図', '移動', 'お気に入り', '履歴', '接続'] as const).map(name =>
+        {(['地図', '移動', 'お気に入り', '履歴', '診断', '接続'] as const).filter(name => !mock || name !== '診断').map(name =>
           <Pressable accessibilityRole="tab" accessibilityState={{ selected: tab === name }} key={name}
             onPress={() => { Keyboard.dismiss(); setTab(name); }} style={[s.tab, tab === name && s.primary]}>
             <Text numberOfLines={1} adjustsFontSizeToFit style={[s.tabText, tab === name && { color: 'white' }]}>{name}</Text>
@@ -226,6 +227,8 @@ function Panel({ mock, switchMode, places, saved }: {
       </View>
       {places.error && <Text style={s.notice}>保存データを読み込めません。ロック解除後にアプリを開き直してください。</Text>}
     </View>
+    {tab === '診断' && !mock && native && <ProbePanel service={native} status={status} busy={busy}
+      disabled={cannotSet} send={point => run(point)}/>}
     {tab === '移動' && <MovementPanel service={mock ? null : native} status={status} busy={busy}
       saved={saved} mode={mode} setMode={setMode} apply={plan => run('changeSpeed', undefined, plan)}
       disabled={cannotSet} points={points} change={setPoints} speed={speed} setSpeed={setSpeed}
@@ -324,7 +327,7 @@ function Panel({ mock, switchMode, places, saved }: {
           : 'この端末のIPv4、IPv6の順に試します。'}</Text>
       </View>}
       {!mock && <View style={s.card}>
-        <Text style={s.label}>ペアリング　v0.8.0</Text>
+        <Text style={s.label}>ペアリング　v0.8.1</Text>
         {status.pairing === 'stored' ? <>
           <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
           <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>

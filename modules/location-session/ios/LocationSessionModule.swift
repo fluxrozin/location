@@ -17,6 +17,13 @@ public class LocationSessionModule: Module {
 
   private lazy var trial = BackgroundTrial(queue: queue, session: session)
 
+  private var probe: LocationProbe?
+
+  private func stopProbe() {
+    probe?.stop()
+    probe = nil
+  }
+
   private let picker = GPXPicker()
   private lazy var movement = Movement(queue: queue, session: session) { [weak self] in
     self?.trial.executing == true
@@ -30,6 +37,19 @@ public class LocationSessionModule: Module {
       Prop("pathPoints") { (view: PlaceMap, points: [[String: Double]]) in view.updatePath(points) }
       Prop("target") { (view: PlaceMap, target: [String: Double]) in view.updatePin(target) }
     }
+    AsyncFunction("startProbe") { (target: [String: Double]) -> Bool in
+      guard let point = Waypoint(target), UIApplication.shared.applicationState == .active else { return false }
+      self.stopProbe()
+      self.probe = LocationProbe(target: point, queue: self.queue) { [weak self] in
+        self?.session.status ?? [:]
+      }
+      return true
+    }.runOnQueue(.main)
+    AsyncFunction("readProbe") { (promise: Promise) in
+      guard let probe = self.probe else { promise.resolve([String: [String: String]]()); return }
+      probe.read { promise.resolve($0) }
+    }.runOnQueue(.main)
+    AsyncFunction("stopProbe") { self.stopProbe() }.runOnQueue(.main)
     AsyncFunction("pickGPX") { (promise: Promise) in
       self.picker.open(from: self.appContext?.utilities?.currentViewController(), promise: promise)
     }.runOnQueue(.main)
@@ -166,11 +186,11 @@ public class LocationSessionModule: Module {
     }
     OnAppEntersBackground {
       let date = Date()
-      DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
+      DispatchQueue.main.async { self.stopProbe(); UIApplication.shared.isIdleTimerDisabled = false }
       self.queue.async { self.session.background(at: date); self.movement.background() }
     }
     OnDestroy {
-      DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
+      DispatchQueue.main.async { self.stopProbe(); UIApplication.shared.isIdleTimerDisabled = false }
       self.queue.async {
         self.movement.stop()
         self.trial.stop("アプリ終了")

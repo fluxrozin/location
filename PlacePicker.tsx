@@ -13,7 +13,7 @@ export const MapView = service && requireNativeView<ViewProps & {
 }>('LocationSession');
 
 export type Places = ReturnType<typeof usePlaces>;
-export type Tab = '移動' | '地図' | 'お気に入り' | '履歴' | '接続';
+export type Tab = '診断' | '移動' | '地図' | 'お気に入り' | '履歴' | '接続';
 
 function Search({ choose }: { choose: (item: Place) => void }) {
   const [query, setQuery] = useState('');

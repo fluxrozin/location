@@ -349,3 +349,45 @@ precondition(!circuit.finished && abs(circuit.position.distance(to: east) - 5) <
 precondition(abs(circuit.traveled - severalLaps) < 0.001)
 precondition(RouteCursor([origin, origin], mode: .loop) == nil)
 precondition(RouteCursor([east, origin, east], mode: .loop)?.points.count == 3)
+
+// Synthetic fixes only. A prior session, stale cached values and delayed callbacks
+// must not be mistaken for a sample from the current measurement phase.
+func testProbeSummary() {
+  var summary = ProbeSummary(started: 20000, target: east)
+  let initial = ["state": "disconnected", "sentAt": "100", "clearedAt": "200"]
+  let activeStatus = ["state": "active", "sentAt": "22000"]
+  let released = ["state": "ready", "sentAt": "22000", "clearedAt": "24000"]
+  func fix(_ time: Double, _ point: Waypoint, _ simulated: Bool?, accuracy: Double = 5) -> ProbeFix {
+    ProbeFix(point: point, time: time, accuracy: accuracy, speed: -1, course: -1, simulated: simulated)
+  }
+  summary.receive(fix(19000, origin, false), now: 20000, status: initial)
+  summary.receive(fix(20001, origin, false), now: 31000, status: initial)
+  summary.receive(fix(20002, origin, false, accuracy: -1), now: 20010, status: initial)
+  summary.receive(fix(20003, origin, false), now: 20001, status: initial)
+  summary.receive(fix(20004, origin, false), now: 20005, status: ["state": "unknown"])
+  precondition(summary.report().isEmpty)
+  summary.receive(fix(21000, origin, false), now: 21001, status: initial)
+  summary.receive(fix(21000, east, true), now: 21002, status: initial)
+  summary.receive(fix(21900, origin, false), now: 22010, status: activeStatus)
+  precondition(summary.report()["before"]?["count"] == "1")
+  precondition(summary.report()["during"] == nil)
+  summary.receive(fix(22100, east, true), now: 22200, status: activeStatus)
+  summary.receive(fix(22300, east, nil), now: 22400, status: activeStatus)
+  let measured = summary.report()["during"]!
+  precondition(measured["yes"] == "1" && measured["unknown"] == "1" && measured["source"] == "不明")
+  precondition(measured["speed"] == nil && measured["course"] == nil && measured["target"] == "0.0")
+  precondition(Double(measured["baseline"]!)! > 220)
+  summary.receive(fix(23000, origin, false), now: 23010, status: activeStatus)
+  precondition(Double(summary.report()["during"]!["shift"]!)! > 220)
+  summary.receive(fix(23999, east, true), now: 24050, status: released)
+  precondition(summary.report()["after"] == nil)
+  let returned = ProbeFix(point: origin, time: 25000, accuracy: 6, speed: 1.2, course: 0, simulated: false)
+  summary.receive(returned, now: 25100, status: released)
+  let after = summary.report()["after"]!
+  precondition(after["source"] == "false" && after["baseline"] == "0.0")
+  precondition(after["course"] == "0.0" && after["speed"] == "1.2")
+  for metrics in summary.report().values {
+    precondition(metrics["latitude"] == nil && metrics["longitude"] == nil)
+  }
+}
+testProbeSummary()
