@@ -391,3 +391,55 @@ func testProbeSummary() {
   }
 }
 testProbeSummary()
+
+func testMotionSummary() {
+  var samples = MotionSummary()
+  precondition(samples.report()["steps"] == nil && samples.report()["walkBG"] == "0")
+  samples.pedometer(3, distance: nil, at: 5, background: false)
+  precondition(samples.report()["meters"] == nil)
+  samples.pedometer(10, distance: 7, at: 12, background: true)
+  samples.pedometer(34, distance: 23, at: 40, background: false)
+  var data = samples.report()
+  precondition(data["steps"] == "34" && data["meters"] == "23.0")
+  precondition(data["walk"] == "3" && data["walkBG"] == "1" && data["walkBGAt"] == "12")
+  samples.magnetic(15, accuracy: -1, at: 10, background: false)
+  precondition(samples.report()["heading"] == nil)
+  samples.magnetic(0, accuracy: 6, at: 12, background: true)
+  precondition(samples.report()["heading"] == "0.0" && samples.report()["compassBG"] == "1")
+  func yaw(_ degrees: Double, _ time: Double) {
+    samples.device(yaw: degrees * .pi / 180, acceleration: 0.25, time: time, at: time, background: true)
+  }
+  yaw(-179, 1)
+  yaw(179, 1.1)
+  precondition(abs(Double(samples.report()["rotation"]!)! - 2) < 0.001)
+  yaw(90, 1.2)
+  yaw(0, 1.2)
+  yaw(-80, 5)
+  data = samples.report()
+  precondition(data["gaps"] == "1" && data["turns"] == "1")
+  precondition(data["motionBG"] == "4" && data["peak"] == "0.25")
+  precondition(abs(Double(data["rotation"]!)! - 91) < 0.001)
+  yaw(10, 5.1)
+  precondition(samples.report()["turns"] == "2")
+}
+
+func testPositionEnd() {
+  let device = Stub()
+  device.offline = false
+  let session = Session(transport: device)
+  var ended = 0
+  session.onPositionEnd = { ended += 1 }
+  session.connect()
+  session.set(origin.values)
+  session.set(east.values)
+  precondition(ended == 0)
+  precondition(session.clearAtDeadline() && ended == 1)
+  session.set(origin.values)
+  session.clear()
+  precondition(ended == 2)
+  session.set(east.values)
+  session.disconnect()
+  precondition(ended == 3)
+}
+testMotionSummary()
+testPositionEnd()

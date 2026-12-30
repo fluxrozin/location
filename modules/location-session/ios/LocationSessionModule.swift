@@ -13,7 +13,14 @@ public class LocationSessionModule: Module {
   private lazy var transport = DeveloperTransport(store: store) { [weak self] stage in
     self?.sendEvent("onProgress", ["stage": stage])
   }
-  private lazy var session = Session(transport: transport, defaults: .standard)
+  private var motionTest: MotionTest?
+  private lazy var session: Session = {
+    let session = Session(transport: transport, defaults: .standard)
+    session.onPositionEnd = { [weak self] in
+      DispatchQueue.main.async { self?.motionTest?.stop("設定セッション終了") }
+    }
+    return session
+  }()
 
   private lazy var trial = BackgroundTrial(queue: queue, session: session)
 
@@ -37,6 +44,22 @@ public class LocationSessionModule: Module {
       Prop("pathPoints") { (view: PlaceMap, points: [[String: Double]]) in view.updatePath(points) }
       Prop("target") { (view: PlaceMap, target: [String: Double]) in view.updatePin(target) }
     }
+    AsyncFunction("startMotionTest") { () -> [String: String] in
+      guard UIApplication.shared.applicationState == .active else { return [:] }
+      self.motionTest?.stop("再測定")
+      let test = MotionTest()
+      self.motionTest = test
+      test.begin()
+      return test.report()
+    }.runOnQueue(.main)
+    AsyncFunction("readMotionTest") { () -> [String: String] in
+      self.motionTest?.report() ?? [:]
+    }.runOnQueue(.main)
+    AsyncFunction("stopMotionTest") { (discard: Bool) -> [String: String] in
+      self.motionTest?.stop("手動終了")
+      if discard { self.motionTest = nil }
+      return self.motionTest?.report() ?? [:]
+    }.runOnQueue(.main)
     AsyncFunction("startProbe") { (target: [String: Double]) -> Bool in
       guard let point = Waypoint(target), UIApplication.shared.applicationState == .active else { return false }
       self.stopProbe()
@@ -190,7 +213,12 @@ public class LocationSessionModule: Module {
       self.queue.async { self.session.background(at: date); self.movement.background() }
     }
     OnDestroy {
-      DispatchQueue.main.async { self.stopProbe(); UIApplication.shared.isIdleTimerDisabled = false }
+      DispatchQueue.main.async {
+        self.motionTest?.stop("アプリ終了")
+        self.motionTest = nil
+        self.stopProbe()
+        UIApplication.shared.isIdleTimerDisabled = false
+      }
       self.queue.async {
         self.movement.stop()
         self.trial.stop("アプリ終了")

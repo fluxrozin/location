@@ -1,3 +1,4 @@
+import { MotionPanel, type MotionService } from './MotionPanel';
 import { ProbePanel, type ProbeService } from './ProbePanel';
 import { useRoutes, type RouteStorage } from './useRoutes';
 import type { Playback } from './routes';
@@ -11,7 +12,7 @@ import { PlacePicker, PlaceList, type Places, type Tab } from './PlacePicker';
 import { record, type Place } from './places';
 import { usePlaces, type PlaceStorage } from './usePlaces';
 
-const native = requireOptionalNativeModule<Simulator & PlaceStorage & RouteStorage & ProbeService>('LocationSession');
+const native = requireOptionalNativeModule<Simulator & PlaceStorage & RouteStorage & ProbeService & MotionService>('LocationSession');
 const labels = { disconnected: '未接続', ready: '接続済み', active: '設定送信済み', unknown: '状態不明', error: '利用不可' };
 const missing: Status = { state: 'error', message: 'Swiftモジュールがありません。実機用ビルドで確認してください。' };
 
@@ -67,6 +68,7 @@ function Panel({ mock, switchMode, places, saved }: {
   saved: ReturnType<typeof useRoutes>;
   mock: boolean; switchMode: () => void; places: Places;
 }) {
+  const [motion, setMotion] = useState(true);
   const [tab, setTab] = useState<Tab>('地図');
   const [points, setPoints] = useState<Point[]>([]);
   const [mode, setMode] = useState<Playback>('once');
@@ -227,8 +229,16 @@ function Panel({ mock, switchMode, places, saved }: {
       </View>
       {places.error && <Text style={s.notice}>保存データを読み込めません。ロック解除後にアプリを開き直してください。</Text>}
     </View>
-    {tab === '診断' && !mock && native && <ProbePanel service={native} status={status} busy={busy}
-      disabled={cannotSet} send={point => run(point)}/>}
+    {tab === '診断' && !mock && native && <>
+      <View style={[s.row, { paddingHorizontal: 14, paddingTop: 10 }]}>
+        <Button title="モーション" primary={motion} disabled={busy} onPress={() => setMotion(true)}/>
+        <Button title="位置比較" primary={!motion} disabled={busy} onPress={() => setMotion(false)}/>
+      </View>
+      {motion ? <MotionPanel service={native} status={status} busy={busy} disabled={cannotSet}
+        foreground={foreground} setStation={point => run(point, { minutes: 5, autoClear: true })}/>
+        : <ProbePanel service={native} status={status} busy={busy}
+          disabled={cannotSet} send={point => run(point)}/>}
+    </>}
     {tab === '移動' && <MovementPanel service={mock ? null : native} status={status} busy={busy}
       saved={saved} mode={mode} setMode={setMode} apply={plan => run('changeSpeed', undefined, plan)}
       disabled={cannotSet} points={points} change={setPoints} speed={speed} setSpeed={setSpeed}
@@ -327,7 +337,7 @@ function Panel({ mock, switchMode, places, saved }: {
           : 'この端末のIPv4、IPv6の順に試します。'}</Text>
       </View>}
       {!mock && <View style={s.card}>
-        <Text style={s.label}>ペアリング　v0.8.1</Text>
+        <Text style={s.label}>ペアリング　v0.8.2</Text>
         {status.pairing === 'stored' ? <>
           <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
           <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>

@@ -55,7 +55,12 @@ protocol DeviceTransport {
 
 final class Session {
   private let transport: DeviceTransport?
-  private var state = "disconnected"
+  var onPositionEnd: (() -> Void)?
+  private var state = "disconnected" {
+    didSet {
+      if oldValue == "active" && state != "active" { onPositionEnd?() }
+    }
+  }
   private var message = "Swift応答あり・未接続"
   private var pending = false
 

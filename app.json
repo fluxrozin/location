@@ -2,11 +2,12 @@
   "expo": {
     "name": "Location",
     "slug": "location",
-    "version": "0.8.1",
+    "version": "0.8.2",
     "ios": {
       "bundleIdentifier": "jp.rozin.location",
-      "buildNumber": "16",
+      "buildNumber": "17",
       "infoPlist": {
+        "NSMotionUsageDescription": "手動のセンサー診断で、歩数、推定歩行距離、端末の回転と加速度を測定します。結果は保存・送信しません。",
         "NSLocationWhenInUseUsageDescription": "位置診断中に、模擬位置の設定前・設定中・解除後で取得位置の変化を比較します。測定座標は保存・送信しません。",
         "UIBackgroundModes": ["processing"],
         "BGTaskSchedulerPermittedIdentifiers": ["jp.rozin.location.dvtTrial", "jp.rozin.location.*"],
