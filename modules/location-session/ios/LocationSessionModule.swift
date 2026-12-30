@@ -16,13 +16,34 @@ public class LocationSessionModule: Module {
 
   private lazy var trial = BackgroundTrial(queue: queue, session: session)
 
+  private let picker = GPXPicker()
+  private lazy var movement = Movement(queue: queue, session: session) { [weak self] in
+    self?.trial.executing == true
+  }
+
   public func definition() -> ModuleDefinition {
     Name("LocationSession")
     Events("onProgress")
     View(PlaceMap.self) {
       Events("onPick")
+      Prop("pathPoints") { (view: PlaceMap, points: [[String: Double]]) in view.updatePath(points) }
       Prop("target") { (view: PlaceMap, target: [String: Double]) in view.updatePin(target) }
     }
+    AsyncFunction("pickGPX") { (promise: Promise) in
+      self.picker.open(from: self.appContext?.utilities?.currentViewController(), promise: promise)
+    }.runOnQueue(.main)
+    AsyncFunction("startMovement") { (points: [[String: Double]], speed: Double, manual: Bool, minutes: Int, autoClear: Bool) in
+      guard self.store.fingerprint == nil, !self.trial.running,
+            minutes == 0 || TrialLength(rawValue: minutes) != nil,
+            self.movement.start(points, kmh: speed, manual: manual) else { return }
+      self.trial.reset()
+      if minutes != 0 { self.trial.start(minutes: minutes, hold: true, autoClear: autoClear) }
+    }.runOnQueue(queue)
+    AsyncFunction("pauseMovement") { self.movement.pause() }.runOnQueue(queue)
+    AsyncFunction("resumeMovement") { self.movement.resume() }.runOnQueue(queue)
+    AsyncFunction("steer") { (east: Double, north: Double) in
+      self.movement.steer(east: east, north: north)
+    }.runOnQueue(queue)
     AsyncFunction("loadPlaces") { () -> String? in self.places.read() }.runOnQueue(placeQueue)
     AsyncFunction("savePlaces") { (data: String) -> Bool in self.places.write(data) }.runOnQueue(placeQueue)
     AsyncFunction("searchPlaces") { (query: String, promise: Promise) in
@@ -53,9 +74,11 @@ public class LocationSessionModule: Module {
       let app = UIApplication.shared
       app.isIdleTimerDisabled = enabled && app.applicationState == .active
     }.runOnQueue(.main)
-    AsyncFunction("startTrial") { (minutes: Int) in self.trial.start(minutes: minutes) }.runOnQueue(queue)
+    AsyncFunction("startTrial") { (minutes: Int) in
+      if !self.movement.engaged { self.trial.start(minutes: minutes) }
+    }.runOnQueue(queue)
     AsyncFunction("startHold") { (minutes: Int, autoClear: Bool) in
-      self.trial.start(minutes: minutes, hold: true, autoClear: autoClear)
+      if !self.movement.engaged { self.trial.start(minutes: minutes, hold: true, autoClear: autoClear) }
     }.runOnQueue(queue)
     AsyncFunction("confirmReturn") { self.session.confirmReturn() }.runOnQueue(queue)
     AsyncFunction("stopTrial") { self.trial.stop() }.runOnQueue(queue)
@@ -72,6 +95,7 @@ public class LocationSessionModule: Module {
     }.runOnQueue(queue)
     AsyncFunction("getStatus") { () -> [String: String] in
       var status = self.session.status
+      status.merge(self.movement.report()) { _, new in new }
       status.merge(self.trial.report()) { _, new in new }
       do { status["pairing"] = try self.store.read() == nil ? "empty" : "stored" }
       catch { status["pairing"] = "unavailable" }
@@ -118,21 +142,22 @@ public class LocationSessionModule: Module {
       self.session.connect { "\(self.transport.family)・RemotePairing認証、RSD、DVT接続成功" }
     }.runOnQueue(queue)
     AsyncFunction("setLocation") { (point: [String: Double]) in
-      guard self.store.fingerprint == nil && !self.trial.running else { return }
+      guard self.store.fingerprint == nil && !self.movement.engaged && !self.trial.running else { return }
       self.session.set(point)
       if self.session.status["state"] == "active" { self.trial.reset() }
     }.runOnQueue(queue)
     AsyncFunction("setTimedLocation") { (point: [String: Double], minutes: Int, autoClear: Bool) in
-      guard self.store.fingerprint == nil, !self.trial.running, TrialLength(rawValue: minutes) != nil else { return }
+      guard self.store.fingerprint == nil, !self.movement.engaged, !self.trial.running, TrialLength(rawValue: minutes) != nil else { return }
       guard self.session.set(point) else { return }
       self.trial.reset()
       self.trial.start(minutes: minutes, hold: true, autoClear: autoClear)
     }.runOnQueue(queue)
     AsyncFunction("clearLocation") {
+      self.movement.stop()
       self.trial.stop("解除のため終了")
       if self.store.fingerprint == nil { self.session.clear() }
     }.runOnQueue(queue)
-    AsyncFunction("disconnect") { self.trial.stop(); self.session.disconnect() }.runOnQueue(queue)
+    AsyncFunction("disconnect") { self.movement.stop(); self.trial.stop(); self.session.disconnect() }.runOnQueue(queue)
     OnAppEntersForeground {
       let date = Date()
       self.queue.async { self.session.foreground(at: date) }
@@ -140,11 +165,12 @@ public class LocationSessionModule: Module {
     OnAppEntersBackground {
       let date = Date()
       DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
-      self.queue.async { self.session.background(at: date) }
+      self.queue.async { self.session.background(at: date); self.movement.background() }
     }
     OnDestroy {
       DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
       self.queue.async {
+        self.movement.stop()
         self.trial.stop("アプリ終了")
         self.session.disconnect()
         self.store.cancel()

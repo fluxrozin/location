@@ -1,7 +1,8 @@
+import { MovementPanel } from './MovementPanel';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Keyboard, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Switch, Text, View } from 'react-native';
-import { Controller, Mock, elapsed, holdOptions, type Hold, type HoldMinutes, type Action, type Simulator, type Status } from './simulator';
+import { Controller, Mock, elapsed, holdOptions, type Point, type Plan, type Hold, type HoldMinutes, type Action, type Simulator, type Status } from './simulator';
 
 import { PlacePicker, PlaceList, type Places, type Tab } from './PlacePicker';
 import { record, type Place } from './places';
@@ -62,6 +63,8 @@ function Panel({ mock, switchMode, places }: {
   mock: boolean; switchMode: () => void; places: Places;
 }) {
   const [tab, setTab] = useState<Tab>('地図');
+  const [points, setPoints] = useState<Point[]>([]);
+  const [speed, setSpeed] = useState("4.8");
   const [selected, choose] = useState<Place | null>(null);
   const [controller] = useState(() => mock ? new Controller(new Mock()) : native && new Controller(native));
   const [status, update] = useState<Status>(controller ? { state: 'disconnected', message: '確認中' } : missing);
@@ -76,7 +79,7 @@ function Panel({ mock, switchMode, places }: {
   const actionID = useRef(0);
   const resumePending = useRef(false);
   const busy = operation !== null;
-  const run = useCallback(async (action: Action, hold?: Hold) => {
+  const run = useCallback(async (action: Action, hold?: Hold, plan?: Plan) => {
     if (!controller) return;
     if (controller.busy) {
       if (action === 'resume') resumePending.current = true;
@@ -89,7 +92,7 @@ function Panel({ mock, switchMode, places }: {
     const started = Date.now();
     const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
     try {
-      let result = await controller.run(action, hold);
+      let result = await controller.run(action, hold, plan);
       const sent = typeof action === "object" && result?.state === "active";
       if (resumePending.current) {
         resumePending.current = false;
@@ -113,9 +116,10 @@ function Panel({ mock, switchMode, places }: {
     return () => { sub.remove(); progress?.remove(); };
   }, [mock, run]);
 
+  const moving = !!status.movement;
   const testing = status.trialState === 'waiting' || status.trialState === 'running';
   useEffect(() => {
-    if (!testing || !foreground || !controller) return;
+    if ((!testing && !moving) || !foreground || !controller) return;
     let mounted = true;
     let polling = false;
     const id = setInterval(async () => {
@@ -130,9 +134,9 @@ function Panel({ mock, switchMode, places }: {
       } finally {
         polling = false;
       }
-    }, 2000);
+    }, moving ? 750 : 2000);
     return () => { mounted = false; clearInterval(id); };
-  }, [testing, foreground, controller]);
+  }, [testing, moving, foreground, controller]);
   const holding = testing && status.trialMode === 'hold';
   const monitoring = !mock && foreground && status.state === 'active';
   useEffect(() => {
@@ -159,7 +163,7 @@ function Panel({ mock, switchMode, places }: {
   const recovery = status.state === 'unknown';
   const routeBlocked = busy || (!disconnected && !recovery) || !!status.fingerprint;
   const unavailable = blocked || (!mock && (status.pairing !== 'stored' || !!status.fingerprint));
-  const cannotSet = testing || unavailable || (!mock && recovery);
+  const cannotSet = moving || testing || unavailable || (!mock && recovery);
   async function move(item: Place) {
     Keyboard.dismiss();
     if (cannotSet) return;
@@ -176,7 +180,7 @@ function Panel({ mock, switchMode, places }: {
   const clearSince = status.clearStartedAt ?? status.clearedAt;
   const awaitingReturn = !mock && status.clearedAt && !status.confirmedAt &&
     (disconnected || status.state === 'ready');
-  const clearTitle = operation === 'clear' ? '解除処理中…' : recovery && !mock ? '再接続して解除' : holding ? '停止・解除' : '解除';
+  const clearTitle = operation === 'clear' ? '解除処理中…' : recovery && !mock ? '再接続して解除' : holding || moving ? '停止・解除' : '解除';
   return <>
     <View style={s.banner}>
       <View style={s.row}>
@@ -209,7 +213,7 @@ function Panel({ mock, switchMode, places }: {
         <Text style={s.label}>DVT　{healthLabel[status.health]}・位置の維持は未確認</Text>}
       <Text style={s.notice} accessibilityLiveRegion="polite" numberOfLines={2}>{feedback}</Text>
       <View style={s.row}>
-        {(['地図', 'お気に入り', '履歴', '接続'] as const).map(name =>
+        {(['地図', '移動', 'お気に入り', '履歴', '接続'] as const).map(name =>
           <Pressable accessibilityRole="tab" accessibilityState={{ selected: tab === name }} key={name}
             onPress={() => { Keyboard.dismiss(); setTab(name); }} style={[s.tab, tab === name && s.primary]}>
             <Text numberOfLines={1} adjustsFontSizeToFit style={[s.tabText, tab === name && { color: 'white' }]}>{name}</Text>
@@ -217,6 +221,11 @@ function Panel({ mock, switchMode, places }: {
       </View>
       {places.error && <Text style={s.notice}>保存データを読み込めません。ロック解除後にアプリを開き直してください。</Text>}
     </View>
+    {tab === '移動' && <MovementPanel service={mock ? null : native} status={status} busy={busy}
+      disabled={cannotSet} points={points} change={setPoints} speed={speed} setSpeed={setSpeed}
+      selected={selected} toggle={() => run(status.movement === 'paused' ? 'resumeMovement' : 'pauseMovement')}
+      hold={autoStart ? { minutes, autoClear } : undefined}
+      start={plan => run('startMovement', autoStart ? { minutes, autoClear } : undefined, plan)}/>}
     {tab === '地図' && <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={s.body}>
       {!mock && (status.pairing !== 'stored' || recovery) &&
         <Pressable onPress={() => setTab('接続')}><Text style={s.action}>接続・ペアリングを確認する ›</Text></Pressable>}
@@ -265,7 +274,7 @@ function Panel({ mock, switchMode, places }: {
           <Switch accessibilityLabel="時間終了時に自動解除" disabled={busy || testing} value={autoClear} onValueChange={setAutoClear}/>
         </View>
         {holding ? <Text style={s.result}>{status.trial}</Text> :
-          <Button title="設定中の位置を維持" primary disabled={busy || !monitoring || testing}
+          <Button title="設定中の位置を維持" primary disabled={moving || busy || !monitoring || testing}
             onPress={() => run('startHold', { minutes, autoClear })}/>}
         <Text style={s.notice}>開始後に「位置維持中」を確認してください。iOSによる中断や接続切れで自動解除できない場合があります。マップで復帰を確認してください。</Text>
       </View>}
@@ -276,8 +285,8 @@ function Panel({ mock, switchMode, places }: {
           : '「測定中」が出たらマップへ移動してください。15秒ごとにDVT応答を確認します。'}</Text>
         <View style={s.row}>
           {testing ? <Button title="診断を中止" disabled={busy} onPress={() => run('stopTrial')}/> : <>
-            <Button title="5分診断を開始" primary disabled={busy || !monitoring} onPress={() => run('startTrial')}/>
-            <Button title="30分診断を開始" primary disabled={busy || !monitoring} onPress={() => run('startLongTrial')}/>
+            <Button title="5分診断を開始" primary disabled={moving || busy || !monitoring} onPress={() => run('startTrial')}/>
+            <Button title="30分診断を開始" primary disabled={moving || busy || !monitoring} onPress={() => run('startLongTrial')}/>
           </>}
         </View>
         {!!status.trial && <Text style={s.result} accessibilityLiveRegion="polite">{status.trial}</Text>}
@@ -309,7 +318,7 @@ function Panel({ mock, switchMode, places }: {
           : 'この端末のIPv4、IPv6の順に試します。'}</Text>
       </View>}
       {!mock && <View style={s.card}>
-        <Text style={s.label}>ペアリング　v0.6.0</Text>
+        <Text style={s.label}>ペアリング　v0.7.0</Text>
         {status.pairing === 'stored' ? <>
           <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
           <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>

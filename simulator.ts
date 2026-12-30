@@ -1,3 +1,13 @@
+import { validPoint } from './places';
+export type Plan = { points: Point[]; speed: number; manual: boolean };
+
+export function validPlan({ points, speed, manual }: Plan) {
+  if (!Number.isFinite(speed) || speed < 0.1 || speed > 300 ||
+      points.length > 5000 || !points.every(validPoint)) return false;
+  return manual ? points.length === 1 : points.some(p =>
+    p.latitude !== points[0].latitude || p.longitude !== points[0].longitude);
+}
+
 export type Point = { latitude: number; longitude: number };
 export const stations = {
   東京駅: { latitude: 35.681236, longitude: 139.767125 },
@@ -9,6 +19,12 @@ export type Hold = { minutes: HoldMinutes; autoClear: boolean };
 export type State = 'disconnected' | 'ready' | 'active' | 'unknown' | 'error';
 export type Route = 'direct' | 'vpn';
 export type Status = { state: State; message: string;
+  movement?: 'playing' | 'paused';
+  manual?: 'yes' | 'no';
+  moveLat?: string;
+  moveLon?: string;
+  meters?: string;
+  waypoint?: string;
   pairing?: 'empty' | 'stored' | 'unavailable';
   fingerprint?: string;
   route?: Route;
@@ -31,6 +47,11 @@ export type Status = { state: State; message: string;
   vpnResult?: string;
 };
 export interface Simulator {
+  pickGPX?(): Promise<Point[]>;
+  startMovement?(points: Point[], speed: number, manual: boolean, minutes: number, autoClear: boolean): Promise<void>;
+  pauseMovement?(): Promise<void>;
+  resumeMovement?(): Promise<void>;
+  steer?(east: number, north: number): Promise<void>;
   selectRoute?(route: Route): Promise<void>;
   addListener?(name: 'onProgress', listener: (event: { stage: string }) => void): { remove(): void };
   startHold?(minutes: HoldMinutes, autoClear: boolean): Promise<void>;
@@ -82,13 +103,13 @@ export class Mock implements Simulator {
 }
 
 type PairAction = 'prepareImport' | 'finishImport' | 'cancelImport' | 'removePairing';
-export type Action = PairAction | Route | 'startHold' | 'startTrial' | 'startLongTrial' | 'confirmReturn' | 'stopTrial' | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
+export type Action = PairAction | 'startMovement' | 'pauseMovement' | 'resumeMovement' | Route | 'startHold' | 'startTrial' | 'startLongTrial' | 'confirmReturn' | 'stopTrial' | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
 
 export class Controller {
   busy = false;
   constructor(private service: Simulator) {}
 
-  async run(action: Action, hold?: Hold): Promise<Status | undefined> {
+  async run(action: Action, hold?: Hold, plan?: Plan): Promise<Status | undefined> {
     if (this.busy) return;
     this.busy = true;
     let before: Status | undefined;
@@ -96,6 +117,24 @@ export class Controller {
       before = await this.service.getStatus();
       const testing = before.trialState === 'waiting' || before.trialState === 'running';
       if (hold && (!holdOptions.includes(hold.minutes) || typeof hold.autoClear !== 'boolean')) return before;
+      if (action === 'pauseMovement' || action === 'resumeMovement') {
+        if (before.movement !== (action === 'pauseMovement' ? 'playing' : 'paused')) return before;
+        await this.service[action]?.();
+        return await this.service.getStatus();
+      }
+      if (before.movement && (typeof action === 'object' ||
+          ['startMovement', 'startHold', 'startTrial', 'startLongTrial'].includes(action))) return before;
+      if (action === 'startMovement') {
+        if (testing || before.fingerprint || before.pairing !== 'stored' || !plan || !validPlan(plan) ||
+            !this.service.startMovement || !['ready', 'active', 'disconnected'].includes(before.state)) return before;
+        if (before.state === 'disconnected') {
+          await this.service.connect();
+          const connected = await this.service.getStatus();
+          if (connected.state !== 'ready') return connected;
+        }
+        await this.service.startMovement(plan.points, plan.speed, plan.manual, hold?.minutes ?? 0, hold?.autoClear ?? false);
+        return await this.service.getStatus();
+      }
       if (action === 'startHold') {
         if (!hold || !this.service.startHold || testing || before.state !== 'active' ||
             before.pairing !== 'stored') return before;

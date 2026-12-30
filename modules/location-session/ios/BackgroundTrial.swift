@@ -18,6 +18,7 @@ final class BackgroundTrial {
   private var elapsed: Int { Int(started.duration(to: .now).components.seconds) }
   private var title: String { hold ? "Location・位置維持" : "Location・DVT診断" }
   private var ending: String { autoClear ? "終了時に解除" : "手動解除" }
+  var executing: Bool { current != nil }
   var running: Bool { waiting || current != nil }
 
   init(queue: DispatchQueue, session: Session) {

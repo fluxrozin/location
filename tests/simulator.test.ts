@@ -1,7 +1,7 @@
 import { addPlace, decodeLibrary, emptyLibrary, key, place, record, validPoint } from '../places';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Controller, Mock, elapsed, parsePoint, stations } from '../simulator';
+import { Controller, validPlan, type Status, Mock, elapsed, parsePoint, stations } from '../simulator';
 
 const point = { latitude: -90, longitude: 180 };
 test('境界、負数、ゼロ', () => {
@@ -301,4 +301,41 @@ test('維持の未対応時に通常設定へ切り替えず、通常の設定�
   assert.deepEqual(calls, []);
   await c.run(point);
   assert.deepEqual(calls, ['set']);
+});
+
+test('経路と手動移動で異なる点数と速度範囲を検査する', () => {
+  const plan = { points: Object.values(stations), manual: false, speed: 0.1 };
+  assert.ok(validPlan(plan));
+  assert.ok(validPlan({ ...plan, points: [point], manual: true, speed: 300 }));
+  for (const speed of [0, 301, NaN, Infinity]) assert.ok(!validPlan({ ...plan, speed }));
+  for (const points of [[], [point], [point, point], [point, { ...point, latitude: NaN }], Array(5001).fill(point).concat(plan.points)])
+    assert.ok(!validPlan({ ...plan, points }));
+});
+
+test('移動中は重複開始を防ぎ、維持中も一時停止、再開、解除できる', async () => {
+  const events: string[] = [];
+  let status: Status = { state: 'disconnected', message: '', pairing: 'stored' };
+  const controller = new Controller({
+    async getStatus() { return status; },
+    async connect() { events.push('connect'); status.state = 'ready'; },
+    async disconnect() {},
+    async startMovement(points, speed, manual, minutes, autoClear) {
+      events.push([points.length, speed, manual, minutes, autoClear].join('/'));
+      status = { ...status, state: 'active', movement: 'playing', trialState: 'running' };
+    },
+    async pauseMovement() { status.movement = 'paused'; events.push('pause'); },
+    async resumeMovement() { status.movement = 'playing'; events.push('resume'); },
+    async clearLocation() { events.push('clear'); },
+    async setLocation() { events.push('set'); },
+  });
+  const plan = { points: Object.values(stations), manual: false, speed: 15 };
+  await controller.run('startMovement', undefined, { ...plan, speed: 0 });
+  assert.deepEqual(events, []);
+  await controller.run('startMovement', { minutes: 60, autoClear: true }, plan);
+  await controller.run('startMovement', undefined, plan);
+  await controller.run('pauseMovement');
+  await controller.run(point);
+  await controller.run('resumeMovement');
+  await controller.run('clear');
+  assert.deepEqual(events, ['connect', '2/15/false/60/true', 'pause', 'resume', 'clear']);
 });

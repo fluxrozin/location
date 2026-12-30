@@ -181,6 +181,16 @@ final class Session {
     } catch { failedCommand(error); return false }
   }
 
+  // Keep the original recovery marker and start time for the whole route.
+  func move(to point: Waypoint, arrived: Bool) -> Bool {
+    guard pending, state == "active", let transport else { return false }
+    do {
+      try transport.send(latitude: point.latitude, longitude: point.longitude)
+      message = arrived ? "終点を送信しました。使用後は解除してください" : "移動地点を送信しました"
+      return true
+    } catch { failedCommand(error); return false }
+  }
+
   // A surviving DVT handle can still refer to a previous VPN interface.
   // A successful probe only proves the route, not the DVT session or GPS state.
   func resume() {

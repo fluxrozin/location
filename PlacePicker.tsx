@@ -6,13 +6,14 @@ import { parsePoint, stations, type Point } from './simulator';
 import type { usePlaces } from './usePlaces';
 
 const service = requireOptionalNativeModule<{ searchPlaces(query: string): Promise<Match[]> }>('LocationSession');
-const MapView = service && requireNativeView<ViewProps & {
+export const MapView = service && requireNativeView<ViewProps & {
+  pathPoints?: Point[];
   target: Record<string, number>;
   onPick: (event: { nativeEvent: Point }) => void;
 }>('LocationSession');
 
 export type Places = ReturnType<typeof usePlaces>;
-export type Tab = '地図' | 'お気に入り' | '履歴' | '接続';
+export type Tab = '移動' | '地図' | 'お気に入り' | '履歴' | '接続';
 
 function Search({ choose }: { choose: (item: Place) => void }) {
   const [query, setQuery] = useState('');
