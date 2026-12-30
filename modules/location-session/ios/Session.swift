@@ -93,7 +93,7 @@ final class Session {
     var info = ["state": state, "message": message, "route": route.rawValue]
     info["directResult"] = results[.direct]
     info["vpnResult"] = results[.vpn]
-    for key in ["sentAt", "backgroundAt", "foregroundAt", "checkedAt", "replyAt", "lostAt", "health", "clearedAt"] {
+    for key in ["sentAt", "backgroundAt", "foregroundAt", "checkedAt", "replyAt", "lostAt", "health", "clearStartedAt", "clearedAt", "confirmedAt"] {
       info[key] = timeline[key]
     }
     return info
@@ -165,6 +165,10 @@ final class Session {
           (-90...90).contains(lat), (-180...180).contains(lon),
           let transport, state == "ready" || state == "active" else { return }
     pending = true
+    timeline.removeValue(forKey: "clearedAt")
+    timeline.removeValue(forKey: "confirmedAt")
+    timeline.removeValue(forKey: "clearStartedAt")
+    defaults?.set(timeline, forKey: timelineKey)
     defaults?.set(route.rawValue, forKey: recoveryKey)
     do {
       try transport.send(latitude: lat, longitude: lon)
@@ -210,6 +214,9 @@ final class Session {
   func clear() {
     guard let transport, ["unknown", "ready", "active"].contains(state) else { return }
     pending = true
+    timeline.removeValue(forKey: "clearedAt")
+    timeline.removeValue(forKey: "confirmedAt")
+    stamp("clearStartedAt")
     defaults?.set(route.rawValue, forKey: recoveryKey)
     if state != "unknown" {
       let current: Bool
@@ -243,6 +250,15 @@ final class Session {
     message = "解除を送信しました。マップで復帰を確認してください"
   }
 
+  // A DVT reply cannot prove where Maps placed the blue dot.
+  func confirmReturn(at date: Date = Date()) {
+    guard !pending, timeline["confirmedAt"] == nil,
+          let raw = timeline["clearedAt"], let cleared = Int64(raw),
+          Int64(date.timeIntervalSince1970 * 1000) >= cleared else { return }
+    stamp("confirmedAt", at: date)
+    message = "マップでの復帰確認を記録しました"
+  }
+
   private func failedCommand(_ error: Error) {
     disconnect()
     let detail = (error as? SessionIssue)?.message ?? "通信失敗"
@@ -267,9 +283,17 @@ final class Session {
   }
 }
 
-// Initial observation and 20 intervals. A late wake-up cannot fill missing slots.
+enum TrialLength: Int {
+  case short = 5
+  case long = 30
+  var seconds: Int { rawValue * 60 }
+  var count: Int { seconds / 15 + 1 }
+}
+
+// Initial observation followed by one sample every 15 seconds. A late wake-up cannot fill missing slots.
 struct TrialSamples {
-  static let count = 21
+  let length: TrialLength
+  init(length: TrialLength = .short) { self.length = length }
   private(set) var total = 0
   private var replies = 0
   private var backgroundReplies = 0
@@ -286,8 +310,8 @@ struct TrialSamples {
     }
   }
 
-  var complete: Bool { !gap && total == Self.count && replies == total && elapsed >= 300 }
+  var complete: Bool { !gap && total == length.count && replies == total && elapsed >= length.seconds }
   var summary: String {
-    "\(elapsed)秒・応答\(replies)/\(Self.count)回（背景で\(backgroundReplies)回）"
+    "\(length.rawValue)分診断・\(elapsed)秒経過・応答\(replies)/\(length.count)回（背景で\(backgroundReplies)回）"
   }
 }

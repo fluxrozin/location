@@ -53,7 +53,8 @@ public class LocationSessionModule: Module {
       let app = UIApplication.shared
       app.isIdleTimerDisabled = enabled && app.applicationState == .active
     }.runOnQueue(.main)
-    AsyncFunction("startTrial") { self.trial.start() }.runOnQueue(queue)
+    AsyncFunction("startTrial") { (minutes: Int) in self.trial.start(minutes: minutes) }.runOnQueue(queue)
+    AsyncFunction("confirmReturn") { self.session.confirmReturn() }.runOnQueue(queue)
     AsyncFunction("stopTrial") { self.trial.stop() }.runOnQueue(queue)
     AsyncFunction("checkDVT") {
       if !self.trial.running { self.session.checkDVT() }

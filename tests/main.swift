@@ -215,3 +215,38 @@ afterRestart.saveTrial(complete.summary)
 precondition(Session(transport: monitored, defaults: defaults).lastTrial == complete.summary)
 afterRestart.resetTimeline()
 precondition(afterRestart.lastTrial.isEmpty)
+
+precondition(TrialLength(rawValue: 10) == nil)
+precondition(TrialLength.short.count == 21 && TrialLength.long.count == 121)
+var longTrial = TrialSamples(length: .long)
+for index in 0...119 {
+  longTrial.add(elapsed: index * 15, background: index > 0, replied: true)
+  precondition(!longTrial.complete)
+}
+longTrial.add(elapsed: 1800, background: true, replied: true)
+precondition(longTrial.complete && longTrial.summary.contains("121/121"))
+var lateTrial = TrialSamples(length: .long)
+for index in 0...120 {
+  lateTrial.add(elapsed: index * 15 + (index == 60 ? 10 : 0), background: true, replied: true)
+}
+precondition(!lateTrial.complete)
+
+let returnTest = Session(transport: monitored, defaults: defaults)
+returnTest.confirmReturn()
+precondition(returnTest.status["confirmedAt"] == nil)
+returnTest.connect()
+returnTest.set(["latitude": 0, "longitude": 0])
+returnTest.clear()
+precondition(returnTest.status["clearStartedAt"] != nil && returnTest.status["clearedAt"] != nil)
+returnTest.background()
+let confirmation = Session(transport: monitored, defaults: defaults)
+confirmation.confirmReturn(at: Date(timeIntervalSince1970: 1))
+precondition(confirmation.status["confirmedAt"] == nil)
+confirmation.confirmReturn()
+let firstConfirmation = confirmation.status["confirmedAt"]
+precondition(firstConfirmation != nil)
+confirmation.confirmReturn(at: Date().addingTimeInterval(30))
+precondition(confirmation.status["confirmedAt"] == firstConfirmation)
+confirmation.connect()
+confirmation.set(["latitude": 1, "longitude": 1])
+precondition(confirmation.status["confirmedAt"] == nil && confirmation.status["clearedAt"] == nil)

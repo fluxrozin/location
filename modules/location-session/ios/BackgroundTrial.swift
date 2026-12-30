@@ -11,7 +11,7 @@ final class BackgroundTrial {
   private var current: BGTask?
   private var timer: DispatchSourceTimer?
   private var samples = TrialSamples()
-  private var started: TimeInterval = 0
+  private var started = ContinuousClock.now
   private var note: String
   var running: Bool { waiting || current != nil }
 
@@ -31,8 +31,10 @@ final class BackgroundTrial {
     session.saveTrial("")
   }
 
-  func start() {
-    guard !running, session.status["state"] == "active" else { return }
+  func start(minutes: Int) {
+    guard !running, session.status["state"] == "active",
+          let length = TrialLength(rawValue: minutes) else { return }
+    samples = TrialSamples(length: length)
     guard #available(iOS 26.0, *) else {
       note = "バックグラウンド診断はiOS 26以降で利用できます"
       return
@@ -52,7 +54,7 @@ final class BackgroundTrial {
       return
     }
     let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: "Location・DVT診断",
-                                                   subtitle: "5分間の接続確認")
+                                                   subtitle: "\(minutes)分間の接続確認")
     request.strategy = .fail
     do {
       waiting = true
@@ -77,9 +79,8 @@ final class BackgroundTrial {
     timer?.cancel()
     waiting = false
     current = task
-    samples = TrialSamples()
-    started = ProcessInfo.processInfo.systemUptime
-    task.progress.totalUnitCount = Int64(TrialSamples.count)
+    started = .now
+    task.progress.totalUnitCount = Int64(samples.length.count)
     task.expirationHandler = { [weak self, weak task] in
       guard let self else { return }
       self.queue.async { [weak self, weak task] in
@@ -100,16 +101,16 @@ final class BackgroundTrial {
   @available(iOS 26.0, *)
   private func sample(_ task: BGContinuedProcessingTask) {
     guard session.status["state"] == "active" else { stop("設定セッション終了"); return }
-    let elapsed = Int(ProcessInfo.processInfo.systemUptime - started)
-    if elapsed > 310 { stop("時間超過・測定に空白あり"); return }
+    let elapsed = Int(started.duration(to: .now).components.seconds)
+    if elapsed > samples.length.seconds + 10 { stop("時間超過・測定に空白あり"); return }
     let inBackground = session.inBackground
     let reply = session.checkDVT()
     samples.add(elapsed: elapsed, background: inBackground, replied: reply == .replied)
     task.progress.completedUnitCount = Int64(samples.total)
     if reply == .closed { stop("DVT切断を検知"); return }
     if reply != .replied { stop("DVT応答未確認"); return }
-    if samples.total >= TrialSamples.count || elapsed >= 300 {
-      stop(samples.complete ? "5分の測定完了" : "測定に空白あり", success: samples.complete)
+    if samples.total >= samples.length.count || elapsed >= samples.length.seconds {
+      stop(samples.complete ? "測定完了" : "測定に空白あり", success: samples.complete)
       return
     }
     note = "測定中・" + samples.summary

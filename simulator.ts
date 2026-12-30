@@ -17,7 +17,9 @@ export type Status = { state: State; message: string;
   checkedAt?: string;
   replyAt?: string;
   lostAt?: string;
+  clearStartedAt?: string;
   clearedAt?: string;
+  confirmedAt?: string;
   health?: 'replied' | 'inconclusive' | 'closed';
   directResult?: string;
   vpnResult?: string;
@@ -25,7 +27,8 @@ export type Status = { state: State; message: string;
 export interface Simulator {
   selectRoute?(route: Route): Promise<void>;
   addListener?(name: 'onProgress', listener: (event: { stage: string }) => void): { remove(): void };
-  startTrial?(): Promise<void>;
+  startTrial?(minutes: 5 | 30): Promise<void>;
+  confirmReturn?(): Promise<void>;
   stopTrial?(): Promise<void>;
   setAwake?(enabled: boolean): Promise<void>;
   checkDVT?(): Promise<void>;
@@ -71,7 +74,7 @@ export class Mock implements Simulator {
 }
 
 type PairAction = 'prepareImport' | 'finishImport' | 'cancelImport' | 'removePairing';
-export type Action = PairAction | Route | 'startTrial' | 'stopTrial' | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
+export type Action = PairAction | Route | 'startTrial' | 'startLongTrial' | 'confirmReturn' | 'stopTrial' | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
 
 export class Controller {
   busy = false;
@@ -84,11 +87,21 @@ export class Controller {
     try {
       before = await this.service.getStatus();
       const testing = before.trialState === 'waiting' || before.trialState === 'running';
-      if (action === 'startTrial' || action === 'stopTrial') {
-        if (!this.service[action] || (action === 'startTrial'
-          ? testing || before.state !== 'active' || before.pairing !== 'stored'
-          : !testing)) return before;
-        await this.service[action]();
+      if (action === 'confirmReturn') {
+        if (!before.clearedAt || before.confirmedAt || !this.service.confirmReturn ||
+            !['ready', 'disconnected'].includes(before.state)) return before;
+        await this.service.confirmReturn();
+        return await this.service.getStatus();
+      }
+      if (action === 'startTrial' || action === 'startLongTrial') {
+        if (!this.service.startTrial || testing || before.state !== 'active' ||
+            before.pairing !== 'stored') return before;
+        await this.service.startTrial(action === 'startTrial' ? 5 : 30);
+        return await this.service.getStatus();
+      }
+      if (action === 'stopTrial') {
+        if (!testing || !this.service.stopTrial) return before;
+        await this.service.stopTrial();
         return await this.service.getStatus();
       }
       if (testing && (typeof action === 'object' || action === 'probe' || action === 'resetTimeline')) return before;

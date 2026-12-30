@@ -20,20 +20,21 @@ function Button({ title, onPress, disabled, primary = false }: {
   </Pressable>;
 }
 
-function Elapsed({ since }: { since: string }) {
+function Elapsed({ since, label = "送信から" }: { since: string; label?: string }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
-  return <Text style={s.clock}>送信から {elapsed(since, now)}</Text>;
+  return <Text style={s.clock}>{label} {elapsed(since, now)}</Text>;
 }
 
 const healthLabel = { replied: '応答あり', inconclusive: '応答未確認', closed: '切断検知' };
 const times = [
   ['sentAt', '位置設定の送信'], ['backgroundAt', 'バックグラウンド移行'],
   ['foregroundAt', '前面に復帰'], ['checkedAt', 'DVT確認'], ['replyAt', '最後のDVT応答'],
-  ['lostAt', '接続を破棄'], ['clearedAt', '解除の送信'],
+  ['lostAt', '接続を破棄'], ['clearStartedAt', '解除処理の開始'],
+  ['clearedAt', '解除の応答'], ['confirmedAt', '復帰確認の記録'],
 ] as const;
 
 export default function App() {
@@ -155,6 +156,9 @@ function Panel({ mock, switchMode, places }: {
       { text: '削除', style: 'destructive', onPress: () => run('removePairing') },
     ]);
   }
+  const clearSince = status.clearStartedAt ?? status.clearedAt;
+  const awaitingReturn = !mock && status.clearedAt && !status.confirmedAt &&
+    (disconnected || status.state === 'ready');
   const clearTitle = operation === 'clear' ? '解除処理中…' : recovery && !mock ? '再接続して解除' : '解除';
   return <>
     <View style={s.banner}>
@@ -169,6 +173,16 @@ function Panel({ mock, switchMode, places }: {
           <Text style={s.clearLabel}>{clearTitle}</Text>
         </Pressable>
       </View>
+      {awaitingReturn && clearSince && <View style={s.confirm}>
+        <Elapsed since={clearSince} label="解除から"/>
+        <Text style={s.result}>マップの青い点が実位置に戻ったら、下のボタンで時刻を記録してください。</Text>
+        <View style={s.row}>
+          <Button title="実位置への復帰を確認した" primary disabled={busy} onPress={() => run('confirmReturn')}/>
+        </View>
+      </View>}
+      {status.confirmedAt && clearSince && <Text style={s.clock}>
+        解除から手動確認まで {elapsed(clearSince, Number(status.confirmedAt))}
+      </Text>}
       {status.health && status.state === 'active' &&
         <Text style={s.label}>DVT　{healthLabel[status.health]}・位置の維持は未確認</Text>}
       <Text style={s.notice} accessibilityLiveRegion="polite" numberOfLines={2}>{feedback}</Text>
@@ -213,10 +227,16 @@ function Panel({ mock, switchMode, places }: {
         </View>
       </View>
       {!mock && native && <View style={s.card}>
-        <Text style={s.label}>5分間のバックグラウンド診断</Text>
-        <Text style={s.result}>位置を設定し、診断を開始します。「測定中」が出たらマップへ移動してください。15秒ごとにDVT応答を確認します。</Text>
-        <Button title={testing ? '診断を中止' : '5分間の診断を開始'} primary={!testing}
-          disabled={busy || (!testing && !monitoring)} onPress={() => run(testing ? 'stopTrial' : 'startTrial')}/>
+        <Text style={s.label}>バックグラウンド診断</Text>
+        <Text style={s.result}>{!monitoring && !testing
+          ? '実機で位置を設定すると診断を開始できます。'
+          : '「測定中」が出たらマップへ移動してください。15秒ごとにDVT応答を確認します。'}</Text>
+        <View style={s.row}>
+          {testing ? <Button title="診断を中止" disabled={busy} onPress={() => run('stopTrial')}/> : <>
+            <Button title="5分診断を開始" primary disabled={busy || !monitoring} onPress={() => run('startTrial')}/>
+            <Button title="30分診断を開始" primary disabled={busy || !monitoring} onPress={() => run('startLongTrial')}/>
+          </>}
+        </View>
         {!!status.trial && <Text style={s.result} accessibilityLiveRegion="polite">{status.trial}</Text>}
         <Text style={s.notice}>iOS 26以降。診断の完了・中止後も位置は自動解除されません。最後に「解除」を押してください。</Text>
       </View>}
@@ -246,7 +266,7 @@ function Panel({ mock, switchMode, places }: {
           : 'この端末のIPv4、IPv6の順に試します。'}</Text>
       </View>}
       {!mock && <View style={s.card}>
-        <Text style={s.label}>ペアリング　v0.5.2</Text>
+        <Text style={s.label}>ペアリング　v0.5.3</Text>
         {status.pairing === 'stored' ? <>
           <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
           <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>
@@ -277,6 +297,7 @@ const s = StyleSheet.create({
   code: { fontSize: 22, fontWeight: '700', color: '#095dcc', letterSpacing: 2 },
   page: { flex: 1, backgroundColor: '#f2f4f8' },
   body: { padding: 14, gap: 10, maxWidth: 580, width: '100%', alignSelf: 'center' },
+  confirm: { backgroundColor: "#eef5ff", borderRadius: 12, padding: 10, gap: 6 },
   clock: { fontSize: 14, fontWeight: '600', color: '#095dcc', fontVariant: ['tabular-nums'] },
   banner: { backgroundColor: 'white', paddingHorizontal: 16, paddingVertical: 10, gap: 9 },
   title: { fontWeight: '800', fontSize: 24, color: '#122338', marginBottom: 3 },

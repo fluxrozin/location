@@ -239,3 +239,23 @@ test('5分診断の二重開始と位置の再送を拒否し、診断中も解�
     await c.run(action);
   assert.deepEqual(calls, ['start', 'stop', 'start', 'clear']);
 });
+
+test('診断時間を指定し、復帰の手動記録は解除応答後に1回だけ許可する', async () => {
+  const calls: (string | number)[] = [];
+  const status: import('../simulator').Status = { state: 'active', pairing: 'stored', message: '' };
+  const c = new Controller({
+    getStatus: async () => status, connect: async () => {}, disconnect: async () => {},
+    startTrial: async minutes => { calls.push(minutes); status.trialState = 'running'; },
+    stopTrial: async () => { status.trialState = 'idle'; },
+    confirmReturn: async () => { calls.push('confirm'); status.confirmedAt = '3000'; },
+  });
+  for (const action of ['confirmReturn','startLongTrial','startTrial','stopTrial','startTrial','stopTrial'] as const)
+    await c.run(action);
+  status.state = 'disconnected';
+  await c.run('confirmReturn');
+  assert.deepEqual(calls, [30, 5]);
+  status.clearedAt = '1000';
+  await c.run('confirmReturn');
+  await c.run('confirmReturn');
+  assert.deepEqual(calls, [30, 5, 'confirm']);
+});
