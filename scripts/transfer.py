@@ -62,7 +62,7 @@ async def transfer(code):
         ids = [bid for bid, app in apps.items()
                if "Location" in (app.get("CFBundleExecutable"), app.get("CFBundleDisplayName"),
                                  app.get("CFBundleName"))
-               and app.get("CFBundleShortVersionString") in ("0.3.0", "0.3.1", "0.3.2", "0.4.0", "0.4.1", "0.5.0", "0.5.1", "0.5.2", "0.5.3")]
+               and app.get("CFBundleShortVersionString") in ("0.3.0", "0.3.1", "0.3.2", "0.4.0", "0.4.1", "0.5.0", "0.5.1", "0.5.2", "0.5.3", "0.6.0")]
         if len(ids) != 1:
             raise TransferError("対応するLocationを1件に特定できません。署名と導入を確認してください。")
         files = await HouseArrestService.create(device, ids[0], documents_only=True)

@@ -250,3 +250,39 @@ precondition(confirmation.status["confirmedAt"] == firstConfirmation)
 confirmation.connect()
 confirmation.set(["latitude": 1, "longitude": 1])
 precondition(confirmation.status["confirmedAt"] == nil && confirmation.status["clearedAt"] == nil)
+
+for length in [TrialLength.short, .long, .hour, .threeHours] {
+  var measurements = TrialSamples(length: length)
+  for i in 0..<length.count {
+    measurements.add(elapsed: i * 15, background: i > 0, replied: true)
+  }
+  precondition(measurements.complete)
+  precondition(length.remaining(length.seconds + 1) == 0)
+  precondition(length.remaining(-1) == length.seconds)
+}
+precondition(TrialLength.hour.count == 241 && TrialLength.threeHours.count == 721)
+precondition(TrialLength.threeHours.countdown(1) == "02:59:59")
+precondition(TrialLength.short.countdown(301) == "00:00:00")
+let timedPhone = Stub()
+timedPhone.offline = false
+let timed = Session(transport: timedPhone)
+timed.connect()
+precondition(!timed.clearAtDeadline())
+precondition(timed.set(["latitude": 0, "longitude": 0]))
+timed.background()
+precondition(timed.clearAtDeadline() && !timed.clearAtDeadline())
+precondition(timedPhone.clears == 1 && timedPhone.sent.count == 1)
+precondition(timed.status["clearedAt"] != nil && timed.status["state"] == "ready")
+timed.foreground(at: Date())
+timed.set(["latitude": 1, "longitude": 1])
+timedPhone.routeValid = false
+precondition(!timed.clearAtDeadline())
+precondition(timed.status["state"] == "unknown" && timed.status["clearedAt"] == nil)
+precondition(timedPhone.attempts == 1 && timedPhone.connections == 1)
+timedPhone.routeValid = true
+timed.clear()
+precondition(timedPhone.clears == 2 && timedPhone.connections == 2)
+timed.set(["latitude": 2, "longitude": 2])
+timedPhone.failures = 1
+precondition(!timed.clearAtDeadline() && timed.status["state"] == "unknown")
+precondition(timedPhone.sent.count == 3 && timedPhone.connections == 2)

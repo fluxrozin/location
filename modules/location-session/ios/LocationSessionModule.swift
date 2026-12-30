@@ -54,6 +54,9 @@ public class LocationSessionModule: Module {
       app.isIdleTimerDisabled = enabled && app.applicationState == .active
     }.runOnQueue(.main)
     AsyncFunction("startTrial") { (minutes: Int) in self.trial.start(minutes: minutes) }.runOnQueue(queue)
+    AsyncFunction("startHold") { (minutes: Int, autoClear: Bool) in
+      self.trial.start(minutes: minutes, hold: true, autoClear: autoClear)
+    }.runOnQueue(queue)
     AsyncFunction("confirmReturn") { self.session.confirmReturn() }.runOnQueue(queue)
     AsyncFunction("stopTrial") { self.trial.stop() }.runOnQueue(queue)
     AsyncFunction("checkDVT") {
@@ -119,8 +122,14 @@ public class LocationSessionModule: Module {
       self.session.set(point)
       if self.session.status["state"] == "active" { self.trial.reset() }
     }.runOnQueue(queue)
+    AsyncFunction("setTimedLocation") { (point: [String: Double], minutes: Int, autoClear: Bool) in
+      guard self.store.fingerprint == nil, !self.trial.running, TrialLength(rawValue: minutes) != nil else { return }
+      guard self.session.set(point) else { return }
+      self.trial.reset()
+      self.trial.start(minutes: minutes, hold: true, autoClear: autoClear)
+    }.runOnQueue(queue)
     AsyncFunction("clearLocation") {
-      self.trial.stop("解除のため診断終了")
+      self.trial.stop("解除のため終了")
       if self.store.fingerprint == nil { self.session.clear() }
     }.runOnQueue(queue)
     AsyncFunction("disconnect") { self.trial.stop(); self.session.disconnect() }.runOnQueue(queue)

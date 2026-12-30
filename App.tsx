@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Keyboard, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Switch, Text, View } from 'react-native';
-import { Controller, Mock, elapsed, type Action, type Simulator, type Status } from './simulator';
+import { Controller, Mock, elapsed, holdOptions, type Hold, type HoldMinutes, type Action, type Simulator, type Status } from './simulator';
 
 import { PlacePicker, PlaceList, type Places, type Tab } from './PlacePicker';
 import { record, type Place } from './places';
@@ -28,6 +28,18 @@ function Elapsed({ since, label = "送信から" }: { since: string; label?: str
   }, []);
   return <Text style={s.clock}>{label} {elapsed(since, now)}</Text>;
 }
+
+function Remaining({ seconds }: { seconds: string }) {
+  const [left, setLeft] = useState(Number(seconds));
+  useEffect(() => {
+    setLeft(Number(seconds));
+    const timer = setInterval(() => setLeft(n => Math.max(0, n - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [seconds]);
+  return <Text style={s.clock}>{left ? '残り ' + elapsed('0', left * 1000) : '終了処理中'}</Text>;
+}
+
+const durationLabel = (n: HoldMinutes) => n < 60 ? n + '分' : (n / 60) + '時間';
 
 const healthLabel = { replied: '応答あり', inconclusive: '応答未確認', closed: '切断検知' };
 const times = [
@@ -56,12 +68,15 @@ function Panel({ mock, switchMode, places }: {
   const [operation, setOperation] = useState<Action | null>(null);
   const [stage, setStage] = useState('');
   const [seconds, setSeconds] = useState(0);
+  const [minutes, setMinutes] = useState<HoldMinutes>(5);
+  const [autoStart, setAutoStart] = useState(false);
+  const [autoClear, setAutoClear] = useState(false);
   const [keepAwake, setKeepAwake] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
   const actionID = useRef(0);
   const resumePending = useRef(false);
   const busy = operation !== null;
-  const run = useCallback(async (action: Action) => {
+  const run = useCallback(async (action: Action, hold?: Hold) => {
     if (!controller) return;
     if (controller.busy) {
       if (action === 'resume') resumePending.current = true;
@@ -74,7 +89,7 @@ function Panel({ mock, switchMode, places }: {
     const started = Date.now();
     const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
     try {
-      let result = await controller.run(action);
+      let result = await controller.run(action, hold);
       const sent = typeof action === "object" && result?.state === "active";
       if (resumePending.current) {
         resumePending.current = false;
@@ -118,6 +133,7 @@ function Panel({ mock, switchMode, places }: {
     }, 2000);
     return () => { mounted = false; clearInterval(id); };
   }, [testing, foreground, controller]);
+  const holding = testing && status.trialMode === 'hold';
   const monitoring = !mock && foreground && status.state === 'active';
   useEffect(() => {
     if (!monitoring || !keepAwake || !native?.setAwake) return;
@@ -147,7 +163,8 @@ function Panel({ mock, switchMode, places }: {
   async function move(item: Place) {
     Keyboard.dismiss();
     if (cannotSet) return;
-    const sent = await run({ latitude: item.latitude, longitude: item.longitude });
+    const sent = await run({ latitude: item.latitude, longitude: item.longitude },
+      autoStart && !mock ? { minutes, autoClear } : undefined);
     if (sent && !mock) places.change(old => record(old, item));
   }
   function removePairing() {
@@ -159,13 +176,15 @@ function Panel({ mock, switchMode, places }: {
   const clearSince = status.clearStartedAt ?? status.clearedAt;
   const awaitingReturn = !mock && status.clearedAt && !status.confirmedAt &&
     (disconnected || status.state === 'ready');
-  const clearTitle = operation === 'clear' ? '解除処理中…' : recovery && !mock ? '再接続して解除' : '解除';
+  const clearTitle = operation === 'clear' ? '解除処理中…' : recovery && !mock ? '再接続して解除' : holding ? '停止・解除' : '解除';
   return <>
     <View style={s.banner}>
       <View style={s.row}>
         <View style={{ flex: 1 }}>
           <Text style={s.title}>Location</Text>
-          {status.sentAt && !status.clearedAt && <Elapsed since={status.sentAt}/> }
+          {testing && status.remainingSeconds != null
+            ? <Remaining seconds={status.remainingSeconds}/>
+            : status.sentAt && !status.clearedAt && <Elapsed since={status.sentAt}/>}
           <Text style={s.label}>{mock ? 'モック' : status.route === 'vpn' ? '実機・外部VPN' : '実機・直接'}　{busy ? '処理中' : labels[status.state]}</Text>
         </View>
         <Pressable accessibilityRole="button" disabled={unavailable} onPress={() => { Keyboard.dismiss(); void run('clear'); }}
@@ -173,6 +192,9 @@ function Panel({ mock, switchMode, places }: {
           <Text style={s.clearLabel}>{clearTitle}</Text>
         </Pressable>
       </View>
+      {testing && <Text style={s.label}>{status.trialState === 'waiting' ? '開始待ち' : holding ? '位置維持中' : '診断中'}　{status.trialEnding}</Text>}
+      {!testing && !!status.trial && status.state === 'active' &&
+        <Text style={s.notice} numberOfLines={3}>{status.trial}</Text>}
       {awaitingReturn && clearSince && <View style={s.confirm}>
         <Elapsed since={clearSince} label="解除から"/>
         <Text style={s.result}>マップの青い点が実位置に戻ったら、下のボタンで時刻を記録してください。</Text>
@@ -199,6 +221,8 @@ function Panel({ mock, switchMode, places }: {
       {!mock && (status.pairing !== 'stored' || recovery) &&
         <Pressable onPress={() => setTab('接続')}><Text style={s.action}>接続・ペアリングを確認する ›</Text></Pressable>}
       <Text style={s.notice}>{mock ? 'モック・端末の現在地は変わりません' : '他のアプリにも影響します。使用後は解除してください。'}</Text>
+      {autoStart && !mock && !testing &&
+        <Text style={s.label}>設定と同時に{durationLabel(minutes)}維持・{autoClear ? '終了時に解除' : '手動解除'}</Text>}
       <PlacePicker selected={selected} choose={choose} places={places} move={move} disabled={cannotSet} busy={busy}/>
     </ScrollView>}
     {(tab === 'お気に入り' || tab === '履歴') && <PlaceList places={places} history={tab === '履歴'}
@@ -227,6 +251,25 @@ function Panel({ mock, switchMode, places }: {
         </View>
       </View>
       {!mock && native && <View style={s.card}>
+        <Text style={s.label}>位置維持　iOS 26以降</Text>
+        <View style={s.row}>
+          {holdOptions.map(n => <Button key={n} title={durationLabel(n)} disabled={busy || testing}
+            primary={minutes === n} onPress={() => setMinutes(n)}/>)}
+        </View>
+        <View style={[s.row, { alignItems: 'center' }]}>
+          <Text style={[s.result, { flex: 1 }]}>位置設定と同時に開始</Text>
+          <Switch accessibilityLabel="位置設定と同時に開始" disabled={busy || testing} value={autoStart} onValueChange={setAutoStart}/>
+        </View>
+        <View style={[s.row, { alignItems: 'center' }]}>
+          <Text style={[s.result, { flex: 1 }]}>時間終了時に自動解除</Text>
+          <Switch accessibilityLabel="時間終了時に自動解除" disabled={busy || testing} value={autoClear} onValueChange={setAutoClear}/>
+        </View>
+        {holding ? <Text style={s.result}>{status.trial}</Text> :
+          <Button title="設定中の位置を維持" primary disabled={busy || !monitoring || testing}
+            onPress={() => run('startHold', { minutes, autoClear })}/>}
+        <Text style={s.notice}>開始後に「位置維持中」を確認してください。iOSによる中断や接続切れで自動解除できない場合があります。マップで復帰を確認してください。</Text>
+      </View>}
+      {!mock && native && !holding && <View style={s.card}>
         <Text style={s.label}>バックグラウンド診断</Text>
         <Text style={s.result}>{!monitoring && !testing
           ? '実機で位置を設定すると診断を開始できます。'
@@ -266,7 +309,7 @@ function Panel({ mock, switchMode, places }: {
           : 'この端末のIPv4、IPv6の順に試します。'}</Text>
       </View>}
       {!mock && <View style={s.card}>
-        <Text style={s.label}>ペアリング　v0.5.3</Text>
+        <Text style={s.label}>ペアリング　v0.6.0</Text>
         {status.pairing === 'stored' ? <>
           <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
           <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>

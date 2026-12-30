@@ -160,10 +160,11 @@ final class Session {
     }
   }
 
-  func set(_ point: [String: Double]) {
+  @discardableResult
+  func set(_ point: [String: Double]) -> Bool {
     guard let lat = point["latitude"], let lon = point["longitude"],
           (-90...90).contains(lat), (-180...180).contains(lon),
-          let transport, state == "ready" || state == "active" else { return }
+          let transport, state == "ready" || state == "active" else { return false }
     pending = true
     timeline.removeValue(forKey: "clearedAt")
     timeline.removeValue(forKey: "confirmedAt")
@@ -176,7 +177,8 @@ final class Session {
       timeline.removeAll()
       stamp("sentAt")
       message = "設定送信済み（\(lat), \(lon)）。マップで反映を確認してください"
-    } catch { failedCommand(error) }
+      return true
+    } catch { failedCommand(error); return false }
   }
 
   // A surviving DVT handle can still refer to a previous VPN interface.
@@ -242,6 +244,23 @@ final class Session {
     } catch { failedCommand(error) }
   }
 
+  // Only the explicit timed option may stop a simulation at the deadline.
+  // Background cleanup uses the existing authenticated channel, never a new pairing.
+  func clearAtDeadline() -> Bool {
+    guard pending, state == "active", let transport else { return false }
+    stamp("clearStartedAt")
+    do {
+      guard try transport.verifyRoute(route) else { throw SessionIssue("接続経路が変わりました") }
+      try transport.clear()
+      cleared()
+      message = "自動解除の応答を受信しました。マップで復帰を確認してください"
+      return true
+    } catch {
+      failedCommand(error)
+      return false
+    }
+  }
+
   private func cleared() {
     defaults?.removeObject(forKey: recoveryKey)
     pending = false
@@ -286,8 +305,16 @@ final class Session {
 enum TrialLength: Int {
   case short = 5
   case long = 30
+  case hour = 60
+  case threeHours = 180
   var seconds: Int { rawValue * 60 }
   var count: Int { seconds / 15 + 1 }
+  var label: String { rawValue >= 60 ? "\(rawValue / 60)時間" : "\(rawValue)分" }
+  func remaining(_ elapsed: Int) -> Int { max(0, seconds - max(0, elapsed)) }
+  func countdown(_ elapsed: Int) -> String {
+    let left = remaining(elapsed)
+    return String(format: "%02d:%02d:%02d", left / 3600, left / 60 % 60, left % 60)
+  }
 }
 
 // Initial observation followed by one sample every 15 seconds. A late wake-up cannot fill missing slots.
@@ -312,6 +339,6 @@ struct TrialSamples {
 
   var complete: Bool { !gap && total == length.count && replies == total && elapsed >= length.seconds }
   var summary: String {
-    "\(length.rawValue)分診断・\(elapsed)秒経過・応答\(replies)/\(length.count)回（背景で\(backgroundReplies)回）"
+    "\(length.label)・\(elapsed)秒経過・応答\(replies)/\(length.count)回（背景で\(backgroundReplies)回）"
   }
 }

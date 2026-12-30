@@ -259,3 +259,46 @@ test('診断時間を指定し、復帰の手動記録は解除応答後に1回�
   await c.run('confirmReturn');
   assert.deepEqual(calls, [30, 5, 'confirm']);
 });
+
+test('位置設定と維持は一度に開始し、維持中の重複設定を防ぎ、解除は一度で送る', async () => {
+  const calls: unknown[] = [];
+  const status: import('../simulator').Status = { state: 'ready', pairing: 'stored', message: '' };
+  const c = new Controller({
+    getStatus: async () => status, connect: async () => {}, disconnect: async () => {},
+    setLocation: async () => { calls.push('set'); },
+    setTimedLocation: async (p, minutes, clear) => {
+      calls.push([p, minutes, clear]);
+      status.state = 'active';
+      status.trialState = 'running';
+      status.trialMode = 'hold';
+    },
+    startHold: async (minutes, clear) => { calls.push([minutes, clear]); },
+    stopTrial: async () => { calls.push('stop'); },
+    clearLocation: async () => { calls.push('clear'); },
+  });
+  const hold = { minutes: 180, autoClear: true } as const;
+  await c.run('startHold', hold);
+  await c.run(point, hold);
+  await c.run(point, hold);
+  await c.run('startHold', hold);
+  await c.run('stopTrial');
+  await c.run('clear');
+  assert.deepEqual(calls, [[point, 180, true], 'clear']);
+  status.trialState = 'idle';
+  await c.run('startHold', { minutes: 60, autoClear: false });
+  assert.deepEqual(calls.at(-1), [60, false]);
+});
+
+test('維持の未対応時に通常設定へ切り替えず、通常の設定では自動開始しない', async () => {
+  const calls: string[] = [];
+  const c = new Controller({
+    getStatus: async () => ({ state: 'ready', pairing: 'stored', message: '' }),
+    connect: async () => {}, disconnect: async () => {},
+    setLocation: async () => { calls.push('set'); },
+    startHold: async () => { calls.push('hold'); },
+  });
+  await c.run(point, { minutes: 5, autoClear: true });
+  assert.deepEqual(calls, []);
+  await c.run(point);
+  assert.deepEqual(calls, ['set']);
+});

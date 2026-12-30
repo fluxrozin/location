@@ -3,6 +3,9 @@ export const stations = {
   東京駅: { latitude: 35.681236, longitude: 139.767125 },
   大阪駅: { latitude: 34.702485, longitude: 135.495951 },
 } as const;
+export const holdOptions = [5, 30, 60, 180] as const;
+export type HoldMinutes = typeof holdOptions[number];
+export type Hold = { minutes: HoldMinutes; autoClear: boolean };
 export type State = 'disconnected' | 'ready' | 'active' | 'unknown' | 'error';
 export type Route = 'direct' | 'vpn';
 export type Status = { state: State; message: string;
@@ -10,6 +13,9 @@ export type Status = { state: State; message: string;
   fingerprint?: string;
   route?: Route;
   trial?: string;
+  trialMode?: 'hold' | 'diagnostic';
+  trialEnding?: string;
+  remainingSeconds?: string;
   trialState?: 'idle' | 'waiting' | 'running';
   sentAt?: string;
   backgroundAt?: string;
@@ -27,6 +33,8 @@ export type Status = { state: State; message: string;
 export interface Simulator {
   selectRoute?(route: Route): Promise<void>;
   addListener?(name: 'onProgress', listener: (event: { stage: string }) => void): { remove(): void };
+  startHold?(minutes: HoldMinutes, autoClear: boolean): Promise<void>;
+  setTimedLocation?(point: Point, minutes: HoldMinutes, autoClear: boolean): Promise<void>;
   startTrial?(minutes: 5 | 30): Promise<void>;
   confirmReturn?(): Promise<void>;
   stopTrial?(): Promise<void>;
@@ -74,19 +82,26 @@ export class Mock implements Simulator {
 }
 
 type PairAction = 'prepareImport' | 'finishImport' | 'cancelImport' | 'removePairing';
-export type Action = PairAction | Route | 'startTrial' | 'startLongTrial' | 'confirmReturn' | 'stopTrial' | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
+export type Action = PairAction | Route | 'startHold' | 'startTrial' | 'startLongTrial' | 'confirmReturn' | 'stopTrial' | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
 
 export class Controller {
   busy = false;
   constructor(private service: Simulator) {}
 
-  async run(action: Action): Promise<Status | undefined> {
+  async run(action: Action, hold?: Hold): Promise<Status | undefined> {
     if (this.busy) return;
     this.busy = true;
     let before: Status | undefined;
     try {
       before = await this.service.getStatus();
       const testing = before.trialState === 'waiting' || before.trialState === 'running';
+      if (hold && (!holdOptions.includes(hold.minutes) || typeof hold.autoClear !== 'boolean')) return before;
+      if (action === 'startHold') {
+        if (!hold || !this.service.startHold || testing || before.state !== 'active' ||
+            before.pairing !== 'stored') return before;
+        await this.service.startHold(hold.minutes, hold.autoClear);
+        return await this.service.getStatus();
+      }
       if (action === 'confirmReturn') {
         if (!before.clearedAt || before.confirmedAt || !this.service.confirmReturn ||
             !['ready', 'disconnected'].includes(before.state)) return before;
@@ -100,7 +115,7 @@ export class Controller {
         return await this.service.getStatus();
       }
       if (action === 'stopTrial') {
-        if (!testing || !this.service.stopTrial) return before;
+        if (!testing || before.trialMode === 'hold' || !this.service.stopTrial) return before;
         await this.service.stopTrial();
         return await this.service.getStatus();
       }
@@ -141,6 +156,7 @@ export class Controller {
           return { ...before, message: 'ペアリング情報を確認できません。ロック解除と取込状態を確認してください' };
         if (action === 'clear' && !this.service.clearLocation)
           return { ...before, message: '解除機能を利用できません。アプリの版を確認してください' };
+        if (typeof action === 'object' && hold && (!this.service.setTimedLocation || before.pairing !== 'stored')) return before;
         if (typeof action === 'object' && (!Number.isFinite(action.latitude) ||
             !Number.isFinite(action.longitude) || Math.abs(action.latitude) > 90 ||
             Math.abs(action.longitude) > 180 || !this.service.setLocation)) return before;
@@ -154,7 +170,10 @@ export class Controller {
           if (!['ready', 'active'].includes(connected.state)) return connected;
         }
         if (action === 'clear') await this.service.clearLocation?.();
-        if (typeof action === 'object') await this.service.setLocation?.(action);
+        if (typeof action === 'object') {
+          if (hold) await this.service.setTimedLocation?.(action, hold.minutes, hold.autoClear);
+          else await this.service.setLocation?.(action);
+        }
       }
       return await this.service.getStatus();
     } catch {
