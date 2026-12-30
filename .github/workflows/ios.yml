@@ -37,6 +37,7 @@ jobs:
         with:
           node-version: 22.22.0
       - run: npm ci
+      - run: swiftc modules/location-session/ios/Session.swift modules/location-session/ios/Movement.swift modules/location-session/ios/ProbeSummary.swift modules/location-session/ios/MotionSummary.swift modules/location-session/ios/Walking.swift tests/main.swift -o "$RUNNER_TEMP/session" && "$RUNNER_TEMP/session"
       - run: bash scripts/idevice.sh
       - name: Check native iPhone code
         working-directory: modules/location-session/ios
@@ -44,7 +45,6 @@ jobs:
           xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.4 -typecheck \
             -I IDevice.xcframework/ios-arm64/Headers \
             LocalCheck.swift PairingStore.swift DeveloperTransport.swift Session.swift Movement.swift ProbeSummary.swift LocationProbe.swift MotionSummary.swift MotionTest.swift Walking.swift WalkingSensors.swift BackgroundTrial.swift
-      - run: swiftc modules/location-session/ios/Session.swift modules/location-session/ios/Movement.swift modules/location-session/ios/ProbeSummary.swift modules/location-session/ios/MotionSummary.swift modules/location-session/ios/Walking.swift tests/main.swift -o "$RUNNER_TEMP/session" && "$RUNNER_TEMP/session"
       - run: gem install cocoapods -v 1.16.2 --no-document
       - run: bash scripts/ipa.sh
       - uses: actions/upload-artifact@v4

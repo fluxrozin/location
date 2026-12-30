@@ -43,7 +43,7 @@ struct WalkBearing {
         compassTime = nil
       } else {
         let delta = arc(previous - radians)
-        if abs(delta) < .pi / 2 { self.angle = arc(angle + delta) }
+        if abs(delta) <= .pi / 2 { self.angle = arc(angle + delta) }
       }
     }
     yaw = radians

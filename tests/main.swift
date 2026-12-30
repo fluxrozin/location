@@ -453,6 +453,10 @@ func testStepsAndTurns() {
   let north = walk.advance(count: 2, meters: 1.5, at: 1, now: 1, from: origin)!
   precondition(north.0.latitude > 0 && abs(origin.distance(to: north.0) - 1.5) < 0.001)
   walk.bearing.turn(-.pi / 2, at: 1.1)
+  let facingEast = walk.bearing.direction(at: 1.1)!
+  precondition(abs(facingEast - .pi / 2) < 0.02)
+  walk.bearing.turn(.pi / 2, at: 1.2)
+  precondition(walk.bearing.direction(at: 1.2) == facingEast)
   precondition(walk.advance(count: 2, meters: 1.5, at: 1.5, now: 1.5, from: north.0) == nil)
   let right = walk.advance(count: 3, meters: 2.3, at: 2, now: 2, from: north.0)!
   precondition(right.0.longitude > north.0.longitude && abs(right.1 - 0.8) < 0.001)
