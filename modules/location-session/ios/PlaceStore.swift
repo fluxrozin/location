@@ -3,10 +3,14 @@ import Foundation
 // Keep place data out of the USB file-sharing directory and device backups.
 struct PlaceStore {
   private let directory: URL
-  private var file: URL { directory.appendingPathComponent("places.json") }
+  private let file: URL
+  private let limit: Int
 
-  init(root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) {
-    directory = root.appendingPathComponent("SavedPlaces", isDirectory: true)
+  init(routes: Bool = false, root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) {
+    let folder = root.appendingPathComponent("SavedPlaces", isDirectory: true)
+    directory = folder
+    file = folder.appendingPathComponent(routes ? "routes.json" : "places.json")
+    limit = routes ? 12 * 1024 * 1024 : 512 * 1024
   }
 
   func read() -> String? {
@@ -17,7 +21,7 @@ struct PlaceStore {
 
   func write(_ value: String) -> Bool {
     let data = Data(value.utf8)
-    guard data.count <= 512 * 1024 else { return false }
+    guard data.count <= limit else { return false }
     do {
       var folder = directory
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

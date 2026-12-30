@@ -2,10 +2,10 @@
   "expo": {
     "name": "Location",
     "slug": "location",
-    "version": "0.7.0",
+    "version": "0.8.0",
     "ios": {
       "bundleIdentifier": "jp.rozin.location",
-      "buildNumber": "14",
+      "buildNumber": "15",
       "infoPlist": {
         "UIBackgroundModes": ["processing"],
         "BGTaskSchedulerPermittedIdentifiers": ["jp.rozin.location.dvtTrial", "jp.rozin.location.*"],

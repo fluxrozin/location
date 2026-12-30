@@ -294,8 +294,6 @@ cursor.advance(meters: 110)
 precondition(abs(origin.distance(to: cursor.position) - 110) < 0.001 && cursor.next == 2)
 cursor.advance(meters: 200)
 precondition(cursor.finished && cursor.position == east && abs(cursor.traveled - 222.39) < 0.1)
-cursor.steer(east: 0, north: 0.5, meters: 20)
-precondition(cursor.position.latitude > 0 && abs(east.distance(to: cursor.position) - 10) < 0.001)
 precondition(RouteCursor(Array(repeating: origin, count: 5001)) == nil)
 func readGPX(_ text: String) -> [Waypoint]? { GPXReader.parse(Data(text.utf8)) }
 precondition(readGPX("<gpx><wpt lat='1' lon='2'/><trk><trkseg><trkpt lat='0' lon='179.999'/></trkseg></trk></gpx>") == [origin])
@@ -311,14 +309,18 @@ movementQueue.sync {
   trip.connect()
   let motion = Movement(queue: movementQueue, session: trip) { false }
   let track = [origin.values, east.values]
-  precondition(!motion.start(track, kmh: .nan, manual: false))
-  precondition(!motion.start(track, kmh: 10, manual: true))
-  precondition(motion.start(track, kmh: 10, manual: false))
-  precondition(!motion.start(track, kmh: 10, manual: false))
+  precondition(!motion.start(track, kmh: .nan))
+  precondition(!motion.start([origin.values], kmh: 10))
+  precondition(!motion.start([origin.values, origin.values], kmh: 10))
+  precondition(motion.start(track, kmh: 10))
+  precondition(!motion.start(track, kmh: 10))
   let startTime = trip.status["sentAt"]
   trip.background()
   motion.background()
   precondition(motion.report()["movement"] == "paused")
+  motion.changeSpeed(36)
+  motion.changeSpeed(.infinity)
+  precondition(motion.report()["kmh"] == "36.0" && mover.sent.count == 1)
   trip.foreground(at: Date())
   motion.resume()
   precondition(motion.report()["movement"] == "playing")
@@ -326,8 +328,24 @@ movementQueue.sync {
   precondition(trip.clearAtDeadline())
   precondition(motion.report().isEmpty && !trip.move(to: origin, arrived: false))
   precondition(mover.sent.count == 2)
-  precondition(motion.start([origin.values], kmh: 5, manual: true))
+  precondition(motion.start(track, kmh: 5))
   mover.offline = true
   precondition(!trip.move(to: east, arrived: false))
   precondition(motion.report().isEmpty && trip.status["state"] == "unknown")
 }
+
+let legLength = origin.distance(to: east)
+var returnTrip = RouteCursor([origin, east], mode: .roundTrip)!
+precondition(returnTrip.points == [origin, east, origin])
+returnTrip.advance(meters: legLength + 30)
+precondition(!returnTrip.finished && abs(returnTrip.position.distance(to: east) - 30) < 0.001)
+returnTrip.advance(meters: legLength)
+precondition(returnTrip.finished && returnTrip.position == origin)
+var circuit = RouteCursor([east, origin, origin], mode: .loop)!
+precondition(circuit.points == [east, origin, origin, east])
+let severalLaps = circuit.total * 50 + 5
+circuit.advance(meters: severalLaps)
+precondition(!circuit.finished && abs(circuit.position.distance(to: east) - 5) < 0.001)
+precondition(abs(circuit.traveled - severalLaps) < 0.001)
+precondition(RouteCursor([origin, origin], mode: .loop) == nil)
+precondition(RouteCursor([east, origin, east], mode: .loop)?.points.count == 3)

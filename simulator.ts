@@ -1,12 +1,5 @@
-import { validPoint } from './places';
-export type Plan = { points: Point[]; speed: number; manual: boolean };
-
-export function validPlan({ points, speed, manual }: Plan) {
-  if (!Number.isFinite(speed) || speed < 0.1 || speed > 300 ||
-      points.length > 5000 || !points.every(validPoint)) return false;
-  return manual ? points.length === 1 : points.some(p =>
-    p.latitude !== points[0].latitude || p.longitude !== points[0].longitude);
-}
+import { validPlan, validSpeed, type Plan, type Playback } from './routes';
+export { validPlan, type Plan } from './routes';
 
 export type Point = { latitude: number; longitude: number };
 export const stations = {
@@ -20,9 +13,14 @@ export type State = 'disconnected' | 'ready' | 'active' | 'unknown' | 'error';
 export type Route = 'direct' | 'vpn';
 export type Status = { state: State; message: string;
   movement?: 'playing' | 'paused';
-  manual?: 'yes' | 'no';
   moveLat?: string;
   moveLon?: string;
+  mode?: Playback;
+  kmh?: string;
+  remainingMeters?: string;
+  totalMeters?: string;
+  lap?: string;
+  pointCount?: string;
   meters?: string;
   waypoint?: string;
   pairing?: 'empty' | 'stored' | 'unavailable';
@@ -48,10 +46,10 @@ export type Status = { state: State; message: string;
 };
 export interface Simulator {
   pickGPX?(): Promise<Point[]>;
-  startMovement?(points: Point[], speed: number, manual: boolean, minutes: number, autoClear: boolean): Promise<void>;
+  startMovement?(points: Point[], speed: number, mode: Playback, minutes: number, autoClear: boolean): Promise<void>;
+  changeSpeed?(speed: number): Promise<void>;
   pauseMovement?(): Promise<void>;
   resumeMovement?(): Promise<void>;
-  steer?(east: number, north: number): Promise<void>;
   selectRoute?(route: Route): Promise<void>;
   addListener?(name: 'onProgress', listener: (event: { stage: string }) => void): { remove(): void };
   startHold?(minutes: HoldMinutes, autoClear: boolean): Promise<void>;
@@ -103,7 +101,7 @@ export class Mock implements Simulator {
 }
 
 type PairAction = 'prepareImport' | 'finishImport' | 'cancelImport' | 'removePairing';
-export type Action = PairAction | 'startMovement' | 'pauseMovement' | 'resumeMovement' | Route | 'startHold' | 'startTrial' | 'startLongTrial' | 'confirmReturn' | 'stopTrial' | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
+export type Action = PairAction | 'changeSpeed' | 'startMovement' | 'pauseMovement' | 'resumeMovement' | Route | 'startHold' | 'startTrial' | 'startLongTrial' | 'confirmReturn' | 'stopTrial' | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
 
 export class Controller {
   busy = false;
@@ -117,6 +115,12 @@ export class Controller {
       before = await this.service.getStatus();
       const testing = before.trialState === 'waiting' || before.trialState === 'running';
       if (hold && (!holdOptions.includes(hold.minutes) || typeof hold.autoClear !== 'boolean')) return before;
+      if (action === 'changeSpeed') {
+        if (!before.movement || before.state !== 'active' || !plan || !validSpeed(plan.speed) ||
+            !this.service.changeSpeed) return before;
+        await this.service.changeSpeed(plan.speed);
+        return await this.service.getStatus();
+      }
       if (action === 'pauseMovement' || action === 'resumeMovement') {
         if (before.movement !== (action === 'pauseMovement' ? 'playing' : 'paused')) return before;
         await this.service[action]?.();
@@ -132,7 +136,7 @@ export class Controller {
           const connected = await this.service.getStatus();
           if (connected.state !== 'ready') return connected;
         }
-        await this.service.startMovement(plan.points, plan.speed, plan.manual, hold?.minutes ?? 0, hold?.autoClear ?? false);
+        await this.service.startMovement(plan.points, plan.speed, plan.mode, hold?.minutes ?? 0, hold?.autoClear ?? false);
         return await this.service.getStatus();
       }
       if (action === 'startHold') {

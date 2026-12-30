@@ -41,42 +41,58 @@ struct Waypoint: Equatable {
   }
 }
 
+enum Playback: String {
+  case once, loop, roundTrip
+}
+
 struct RouteCursor {
   let points: [Waypoint]
+  let mode: Playback
+  private let distances: [Double]
+  let total: Double
   private(set) var position: Waypoint
   private(set) var next = 1
   private(set) var traveled = 0.0
-  var finished: Bool { next >= points.count }
+  var finished: Bool { mode != .loop && traveled >= total }
+  var progress: Double { mode == .loop ? traveled.truncatingRemainder(dividingBy: total) : traveled }
 
-  init?(_ points: [Waypoint]) {
-    guard (1...5000).contains(points.count), let first = points.first else { return nil }
-    self.points = points
+  init?(_ source: [Waypoint], mode: Playback = .once) {
+    guard (2...5000).contains(source.count), let first = source.first else { return nil }
+    var path = source
+    switch mode {
+    case .once: break
+    case .loop: if source.last != first { path.append(first) }
+    case .roundTrip: path.append(contentsOf: source.dropLast().reversed())
+    }
+    var sums = [0.0]
+    var length = 0.0
+    for index in 1..<path.count {
+      length += path[index - 1].distance(to: path[index])
+      sums.append(length)
+    }
+    guard length >= 0.001 else { return nil }
+    total = length
+    distances = sums
+    points = path
+    self.mode = mode
     position = first
   }
 
+  // Binary search keeps a tick bounded even across many tiny laps or duplicate points.
   mutating func advance(meters: Double) {
-    guard meters.isFinite, meters > 0 else { return }
-    var left = meters
-    while !finished && left > 0 {
-      let target = points[next]
-      let length = position.distance(to: target)
-      traveled += min(left, length)
-      if length <= left {
-        position = target
-        left -= length
-        next += 1
-      } else {
-        position = position.offset(meters: left, bearing: position.bearing(to: target))
-        break
-      }
+    guard meters.isFinite, meters > 0, !finished else { return }
+    traveled = mode == .loop ? traveled + meters : min(total, traveled + meters)
+    let target = progress
+    var lo = 1, hi = points.count
+    while lo < hi {
+      let mid = (lo + hi) / 2
+      if distances[mid] <= target { lo = mid + 1 } else { hi = mid }
     }
-  }
-
-  mutating func steer(east: Double, north: Double, meters: Double) {
-    let distance = min(1, hypot(east, north)) * meters
-    guard distance > 0, distance.isFinite, east.isFinite, north.isFinite else { return }
-    position = position.offset(meters: distance, bearing: atan2(east, north))
-    traveled += distance
+    next = lo
+    let from = points[lo - 1]
+    let offset = target - distances[lo - 1]
+    position = lo == points.count || offset == 0 ? from :
+      from.offset(meters: offset, bearing: from.bearing(to: points[lo]))
   }
 }
 
@@ -87,10 +103,8 @@ final class Movement {
   private var timer: DispatchSourceTimer?
   private var cursor: RouteCursor?
   private var speed = 0.0
-  private var joystick = false
   private var paused = false
   private var last = 0.0
-  private var vector = (east: 0.0, north: 0.0, at: 0.0)
   private var generation = 0
   private let canRunInBackground: () -> Bool
   var engaged: Bool { cursor != nil }
@@ -101,44 +115,43 @@ final class Movement {
     canRunInBackground = background
   }
 
-  func start(_ raw: [[String: Double]], kmh: Double, manual: Bool) -> Bool {
+  func start(_ raw: [[String: Double]], kmh: Double, mode: Playback = .once) -> Bool {
     let points = raw.compactMap { Waypoint($0) }
     guard !engaged, !session.inBackground, (0.1...300).contains(kmh),
-          points.count == raw.count, let route = RouteCursor(points),
-          manual ? points.count == 1 : points.contains(where: { $0 != route.position }),
+          points.count == raw.count, let route = RouteCursor(points, mode: mode),
           session.set(route.position.values) else { return false }
     cursor = route
-    joystick = manual
     speed = kmh / 3.6
     paused = true
     resume()
     return true
   }
 
+  func changeSpeed(_ kmh: Double) {
+    guard engaged, (0.1...300).contains(kmh) else { return }
+    speed = kmh / 3.6
+  }
+
   func report() -> [String: String] {
     guard let route = cursor else { return [:] }
     if session.status["state"] != "active" { stop(); return [:] }
-    return ["movement": paused ? "paused" : "playing", "manual": joystick ? "yes" : "no",
+    return ["movement": paused ? "paused" : "playing",
             "moveLat": String(route.position.latitude), "moveLon": String(route.position.longitude),
+            "mode": route.mode.rawValue, "kmh": String(speed * 3.6),
+            "totalMeters": String(route.total), "remainingMeters": String(route.total - route.progress),
+            "lap": String(Int(route.traveled / route.total) + 1), "pointCount": String(route.points.count),
             "meters": String(Int(route.traveled)), "waypoint": String(route.next)]
-  }
-
-  func steer(east: Double, north: Double) {
-    guard joystick, engaged, !paused, !session.inBackground,
-          (-1...1).contains(east), (-1...1).contains(north) else { return }
-    vector = (east, north, ProcessInfo.processInfo.systemUptime)
   }
 
   func pause() {
     generation += 1
     timer?.cancel()
     timer = nil
-    vector = (0, 0, 0)
     paused = true
   }
 
   func background() {
-    if joystick || !canRunInBackground() { pause() }
+    if !canRunInBackground() { pause() }
   }
 
   func stop() {
@@ -163,19 +176,14 @@ final class Movement {
 
   private func tick() {
     guard var route = cursor, !paused, session.status["state"] == "active" else { stop(); return }
-    if session.inBackground && (joystick || !canRunInBackground()) { pause(); return }
+    if session.inBackground && !canRunInBackground() { pause(); return }
     let now = ProcessInfo.processInfo.systemUptime
     let meters = min(1, max(0, now - last)) * speed
     last = now
-    if joystick {
-      guard now - vector.at < 0.75, hypot(vector.east, vector.north) > 0.05 else { return }
-      route.steer(east: vector.east, north: vector.north, meters: meters)
-    } else {
-      route.advance(meters: meters)
-    }
-    guard session.move(to: route.position, arrived: !joystick && route.finished) else { stop(); return }
+    route.advance(meters: meters)
+    guard session.move(to: route.position, arrived: route.finished) else { stop(); return }
     cursor = route
-    if !joystick && route.finished { stop() }
+    if route.finished { stop() }
   }
 }
 

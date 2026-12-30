@@ -1,3 +1,5 @@
+import { useRoutes, type RouteStorage } from './useRoutes';
+import type { Playback } from './routes';
 import { MovementPanel } from './MovementPanel';
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -8,7 +10,7 @@ import { PlacePicker, PlaceList, type Places, type Tab } from './PlacePicker';
 import { record, type Place } from './places';
 import { usePlaces, type PlaceStorage } from './usePlaces';
 
-const native = requireOptionalNativeModule<Simulator & PlaceStorage>('LocationSession');
+const native = requireOptionalNativeModule<Simulator & PlaceStorage & RouteStorage>('LocationSession');
 const labels = { disconnected: '未接続', ready: '接続済み', active: '設定送信済み', unknown: '状態不明', error: '利用不可' };
 const missing: Status = { state: 'error', message: 'Swiftモジュールがありません。実機用ビルドで確認してください。' };
 
@@ -53,17 +55,20 @@ const times = [
 export default function App() {
   const [mock, setMock] = useState(false);
   const places = usePlaces(native);
+  const saved = useRoutes(native);
   return <SafeAreaView style={s.page}>
     <StatusBar barStyle="dark-content"/>
-    <Panel key={String(mock)} mock={mock} switchMode={() => setMock(!mock)} places={places}/>
+    <Panel key={String(mock)} mock={mock} switchMode={() => setMock(!mock)} places={places} saved={saved}/>
   </SafeAreaView>;
 }
 
-function Panel({ mock, switchMode, places }: {
+function Panel({ mock, switchMode, places, saved }: {
+  saved: ReturnType<typeof useRoutes>;
   mock: boolean; switchMode: () => void; places: Places;
 }) {
   const [tab, setTab] = useState<Tab>('地図');
   const [points, setPoints] = useState<Point[]>([]);
+  const [mode, setMode] = useState<Playback>('once');
   const [speed, setSpeed] = useState("4.8");
   const [selected, choose] = useState<Place | null>(null);
   const [controller] = useState(() => mock ? new Controller(new Mock()) : native && new Controller(native));
@@ -222,6 +227,7 @@ function Panel({ mock, switchMode, places }: {
       {places.error && <Text style={s.notice}>保存データを読み込めません。ロック解除後にアプリを開き直してください。</Text>}
     </View>
     {tab === '移動' && <MovementPanel service={mock ? null : native} status={status} busy={busy}
+      saved={saved} mode={mode} setMode={setMode} apply={plan => run('changeSpeed', undefined, plan)}
       disabled={cannotSet} points={points} change={setPoints} speed={speed} setSpeed={setSpeed}
       selected={selected} toggle={() => run(status.movement === 'paused' ? 'resumeMovement' : 'pauseMovement')}
       hold={autoStart ? { minutes, autoClear } : undefined}
@@ -318,7 +324,7 @@ function Panel({ mock, switchMode, places }: {
           : 'この端末のIPv4、IPv6の順に試します。'}</Text>
       </View>}
       {!mock && <View style={s.card}>
-        <Text style={s.label}>ペアリング　v0.7.0</Text>
+        <Text style={s.label}>ペアリング　v0.8.0</Text>
         {status.pairing === 'stored' ? <>
           <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
           <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>

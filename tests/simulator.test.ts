@@ -1,3 +1,4 @@
+import { decodeRoutes, estimate, routeLength } from "../routes";
 import { addPlace, decodeLibrary, emptyLibrary, key, place, record, validPoint } from '../places';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -303,10 +304,10 @@ test('維持の未対応時に通常設定へ切り替えず、通常の設定�
   assert.deepEqual(calls, ['set']);
 });
 
-test('経路と手動移動で異なる点数と速度範囲を検査する', () => {
-  const plan = { points: Object.values(stations), manual: false, speed: 0.1 };
+test('経路の点数と速度範囲を検査する', () => {
+  const plan = { points: Object.values(stations), mode: 'once' as const, speed: 0.1 };
   assert.ok(validPlan(plan));
-  assert.ok(validPlan({ ...plan, points: [point], manual: true, speed: 300 }));
+  assert.ok(validPlan({ ...plan, speed: 300 }));
   for (const speed of [0, 301, NaN, Infinity]) assert.ok(!validPlan({ ...plan, speed }));
   for (const points of [[], [point], [point, point], [point, { ...point, latitude: NaN }], Array(5001).fill(point).concat(plan.points)])
     assert.ok(!validPlan({ ...plan, points }));
@@ -319,8 +320,8 @@ test('移動中は重複開始を防ぎ、維持中も一時停止、再開、�
     async getStatus() { return status; },
     async connect() { events.push('connect'); status.state = 'ready'; },
     async disconnect() {},
-    async startMovement(points, speed, manual, minutes, autoClear) {
-      events.push([points.length, speed, manual, minutes, autoClear].join('/'));
+    async startMovement(points, speed, mode, minutes, autoClear) {
+      events.push([points.length, speed, mode, minutes, autoClear].join('/'));
       status = { ...status, state: 'active', movement: 'playing', trialState: 'running' };
     },
     async pauseMovement() { status.movement = 'paused'; events.push('pause'); },
@@ -328,7 +329,7 @@ test('移動中は重複開始を防ぎ、維持中も一時停止、再開、�
     async clearLocation() { events.push('clear'); },
     async setLocation() { events.push('set'); },
   });
-  const plan = { points: Object.values(stations), manual: false, speed: 15 };
+  const plan = { points: Object.values(stations), mode: 'once' as const, speed: 15 };
   await controller.run('startMovement', undefined, { ...plan, speed: 0 });
   assert.deepEqual(events, []);
   await controller.run('startMovement', { minutes: 60, autoClear: true }, plan);
@@ -337,5 +338,48 @@ test('移動中は重複開始を防ぎ、維持中も一時停止、再開、�
   await controller.run(point);
   await controller.run('resumeMovement');
   await controller.run('clear');
-  assert.deepEqual(events, ['connect', '2/15/false/60/true', 'pause', 'resume', 'clear']);
+  assert.deepEqual(events, ['connect', '2/15/once/60/true', 'pause', 'resume', 'clear']);
+});
+
+test('経路の保存形式を復元し、壊れた保存データと同名重複を拒否する', () => {
+  const item = { points: Object.values(stations), name: '試験', mode: 'roundTrip', speed: 20 };
+  assert.deepEqual(decodeRoutes(''), []);
+  assert.deepEqual(decodeRoutes(JSON.stringify([item])), [item]);
+  for (const raw of [null, '{', '{}', '[null]', JSON.stringify([item, item]),
+    JSON.stringify([{ ...item, mode: 'invalid' }]), JSON.stringify([{ ...item, points: [point] }]),
+    JSON.stringify(Array.from({ length: 21 }, (_, i) => ({ ...item, name: String(i) })))])
+    assert.throws(() => decodeRoutes(raw));
+});
+
+test('距離と到着時刻を方向、往復、ループ、速度に合わせて計算する', () => {
+  const path = [{ latitude: 0, longitude: 179.999 }, { latitude: 0, longitude: -179.999 },
+    { latitude: 0.001, longitude: -179.999 }];
+  const length = routeLength(path, 'once');
+  assert.ok(Math.abs(length - 333.585) < 0.01);
+  assert.equal(routeLength([...path].reverse(), 'once'), length);
+  assert.equal(routeLength(path, 'roundTrip'), length * 2);
+  assert.ok(Math.abs(routeLength(path, 'loop') - 582.22) < 0.1);
+  const now = new Date(2026, 11, 31, 23, 59, 30).getTime();
+  assert.equal(estimate(200, 15, now)?.arrival, '1/1 00:00:18');
+  assert.equal(estimate(200, 30, now)?.seconds, 24);
+  assert.equal(estimate(200, 0, now), null);
+});
+
+test('速度は移動中または一時停止中だけ変更し、再接続しない', async () => {
+  const status: Status = { state: 'active', message: '', trialState: 'running', pairing: 'stored' };
+  const changes: number[] = [];
+  const controller = new Controller({
+    async getStatus() { return status; },
+    async connect() { assert.fail(); },
+    async disconnect() { assert.fail(); },
+    async changeSpeed(speed) { changes.push(speed); },
+  });
+  const plan = { points: Object.values(stations), mode: 'loop' as const, speed: 40 };
+  await controller.run('changeSpeed', undefined, plan);
+  status.movement = 'playing';
+  await controller.run('changeSpeed', undefined, plan);
+  await controller.run('changeSpeed', undefined, { ...plan, speed: 301 });
+  status.movement = 'paused';
+  await controller.run('changeSpeed', undefined, { ...plan, speed: 15 });
+  assert.deepEqual(changes, [40, 15]);
 });

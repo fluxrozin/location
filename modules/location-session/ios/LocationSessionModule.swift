@@ -5,6 +5,7 @@ import UIKit
 
 public class LocationSessionModule: Module {
   private let queue = DispatchQueue(label: "jp.rozin.location.session")
+  private let routes = PlaceStore(routes: true)
   private let places = PlaceStore()
   private let placeQueue = DispatchQueue(label: "jp.rozin.location.places")
   private var search: MKLocalSearch?
@@ -32,18 +33,19 @@ public class LocationSessionModule: Module {
     AsyncFunction("pickGPX") { (promise: Promise) in
       self.picker.open(from: self.appContext?.utilities?.currentViewController(), promise: promise)
     }.runOnQueue(.main)
-    AsyncFunction("startMovement") { (points: [[String: Double]], speed: Double, manual: Bool, minutes: Int, autoClear: Bool) in
+    AsyncFunction("startMovement") { (points: [[String: Double]], speed: Double, mode: String, minutes: Int, autoClear: Bool) in
       guard self.store.fingerprint == nil, !self.trial.running,
             minutes == 0 || TrialLength(rawValue: minutes) != nil,
-            self.movement.start(points, kmh: speed, manual: manual) else { return }
+            let playback = Playback(rawValue: mode),
+            self.movement.start(points, kmh: speed, mode: playback) else { return }
       self.trial.reset()
       if minutes != 0 { self.trial.start(minutes: minutes, hold: true, autoClear: autoClear) }
     }.runOnQueue(queue)
+    AsyncFunction("changeSpeed") { (speed: Double) in self.movement.changeSpeed(speed) }.runOnQueue(queue)
+    AsyncFunction("loadRoutes") { () -> String? in self.routes.read() }.runOnQueue(placeQueue)
+    AsyncFunction("saveRoutes") { (data: String) -> Bool in self.routes.write(data) }.runOnQueue(placeQueue)
     AsyncFunction("pauseMovement") { self.movement.pause() }.runOnQueue(queue)
     AsyncFunction("resumeMovement") { self.movement.resume() }.runOnQueue(queue)
-    AsyncFunction("steer") { (east: Double, north: Double) in
-      self.movement.steer(east: east, north: north)
-    }.runOnQueue(queue)
     AsyncFunction("loadPlaces") { () -> String? in self.places.read() }.runOnQueue(placeQueue)
     AsyncFunction("savePlaces") { (data: String) -> Bool in self.places.write(data) }.runOnQueue(placeQueue)
     AsyncFunction("searchPlaces") { (query: String, promise: Promise) in
