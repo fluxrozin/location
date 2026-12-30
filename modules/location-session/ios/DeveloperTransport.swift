@@ -11,7 +11,13 @@ final class DeveloperTransport: DeviceTransport {
   private var simulation: OpaquePointer?
   private(set) var family = ""
 
-  init(store: PairingStore) { self.store = store }
+  private var connectedIndex: UInt32?
+  private let progress: (String) -> Void
+
+  init(store: PairingStore, progress: @escaping (String) -> Void) {
+    self.store = store
+    self.progress = progress
+  }
   deinit { close() }
 
   func close() {
@@ -25,6 +31,7 @@ final class DeveloperTransport: DeviceTransport {
     handshake = nil
     adapter = nil
     family = ""
+    connectedIndex = nil
   }
 
   private func check(_ error: UnsafeMutablePointer<IdeviceFfiError>?, _ step: String) throws {
@@ -35,8 +42,19 @@ final class DeveloperTransport: DeviceTransport {
     throw SessionIssue("\(step)・\(SessionIssue.detail(code, subcode))（\(code)/\(subcode)）")
   }
 
+  private func routeIndex(_ route: ConnectionRoute) throws -> UInt32 {
+    if route == .vpn { progress("VPNの端末内折り返しを確認中") }
+    return try LocalCheck().verifiedInterface(route)
+  }
+
+  func verifyRoute(_ route: ConnectionRoute) throws -> Bool {
+    let index = try routeIndex(route)
+    return index == connectedIndex
+  }
+
   func connect(route: ConnectionRoute) throws {
     close()
+    progress("ペアリング情報を確認中")
     guard let bytes = try store.read() else { throw SessionIssue("先にUSBで取り込んでください") }
     var file: OpaquePointer?
     let parseError = bytes.withUnsafeBytes {
@@ -46,14 +64,15 @@ final class DeveloperTransport: DeviceTransport {
     guard let file else { throw SessionIssue("ペアリング情報が無効です") }
     defer { rp_pairing_file_free(file) }
 
-    let checkRoute = LocalCheck()
-    let port = try checkRoute.servicePort()
-    let index = try checkRoute.verifiedInterface(route)
+    progress("Bonjourで開発者サービスを検索中")
+    let port = try LocalCheck().servicePort()
+    let index = try routeIndex(route)
     idevice_set_global_timeout(15)
     var failures: [String] = []
     for host in route.hosts {
       let version = host == "::1" ? "IPv6" : "IPv4"
       do {
+        progress("\(version)・RemotePairing認証とRSD接続中")
         try open(host, port, file, index)
         family = version
         break
@@ -63,9 +82,11 @@ final class DeveloperTransport: DeviceTransport {
       }
     }
     guard let adapter, let handshake else { throw SessionIssue(failures.joined(separator: "\n")) }
+    progress("DVTに接続中")
     let result = remote_server_connect_rsd(adapter, handshake, &server)
     try check(result, "\(family) 認証・RSD成功。DVT接続（開発者モード・DDI要確認）")
     guard server != nil else { throw SessionIssue("DVTセッションを取得できません") }
+    connectedIndex = index
   }
 
   private func open(_ host: String, _ port: UInt16, _ file: OpaquePointer, _ index: UInt32) throws {
@@ -87,6 +108,7 @@ final class DeveloperTransport: DeviceTransport {
   private func locationChannel() throws -> OpaquePointer {
     if let simulation { return simulation }
     guard let server else { throw SessionIssue("DVT未接続") }
+    progress("位置サービスを開始中")
     let error = location_simulation_new(server, &simulation)
     try check(error, "位置サービスの開始")
     guard let simulation else { throw SessionIssue("位置サービス未接続") }
@@ -95,11 +117,13 @@ final class DeveloperTransport: DeviceTransport {
 
   func send(latitude: Double, longitude: Double) throws {
     let channel = try locationChannel()
+    progress("位置設定の応答待ち")
     try check(location_simulation_set(channel, latitude, longitude), "位置設定")
   }
 
   func clear() throws {
     let channel = try locationChannel()
+    progress("位置解除の応答待ち")
     try check(location_simulation_clear(channel), "位置解除")
   }
 }

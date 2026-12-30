@@ -14,6 +14,8 @@ export type Status = { state: State; message: string;
 };
 export interface Simulator {
   selectRoute?(route: Route): Promise<void>;
+  addListener?(name: 'onProgress', listener: (event: { stage: string }) => void): { remove(): void };
+  resumeSession?(): Promise<void>;
   diagnose?(): Promise<void>;
   prepareImport?(): Promise<void>;
   finishImport?(): Promise<void>;
@@ -54,7 +56,7 @@ export class Mock implements Simulator {
 }
 
 type PairAction = 'prepareImport' | 'finishImport' | 'cancelImport' | 'removePairing';
-export type Action = PairAction | Route | 'diagnose' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
+export type Action = PairAction | Route | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
 
 export class Controller {
   busy = false;
@@ -63,8 +65,14 @@ export class Controller {
   async run(action: Action): Promise<Status | undefined> {
     if (this.busy) return;
     this.busy = true;
+    let before: Status | undefined;
     try {
-      const before = await this.service.getStatus();
+      before = await this.service.getStatus();
+      if (action === 'resume') {
+        if (before.state !== 'active' || !this.service.resumeSession) return before;
+        await this.service.resumeSession();
+        return await this.service.getStatus();
+      }
       if (action === 'refresh') return before;
       if (action === 'direct' || action === 'vpn') {
         if (!this.service.selectRoute || !['disconnected', 'unknown'].includes(before.state) || before.fingerprint) return before;
@@ -77,13 +85,16 @@ export class Controller {
         if (action === 'removePairing' && before.pairing !== 'stored') return before;
         await this.service[action]();
       } else if (action === 'diagnose') {
-        if (before.fingerprint || !this.service.diagnose || before.state !== 'disconnected') return before;
+        if (before.fingerprint || !this.service.diagnose || !['disconnected', 'unknown'].includes(before.state)) return before;
         await this.service.diagnose();
       } else if (action === 'disconnect') {
         await this.service.disconnect();
       } else {
-        if (before.fingerprint) return before;
-        if (before.pairing && before.pairing !== 'stored') return before;
+        if (before.fingerprint) return { ...before, message: 'USB取込を完了するか中止してください' };
+        if (before.pairing && before.pairing !== 'stored')
+          return { ...before, message: 'ペアリング情報を確認できません。ロック解除と取込状態を確認してください' };
+        if (action === 'clear' && !this.service.clearLocation)
+          return { ...before, message: '解除機能を利用できません。アプリの版を確認してください' };
         if (typeof action === 'object' && (!Number.isFinite(action.latitude) ||
             !Number.isFinite(action.longitude) || Math.abs(action.latitude) > 90 ||
             Math.abs(action.longitude) > 180 || !this.service.setLocation)) return before;
@@ -101,8 +112,8 @@ export class Controller {
       }
       return await this.service.getStatus();
     } catch {
-      if (action === 'diagnose') return { state: 'disconnected', message: '診断に失敗しました。再試行してください。' };
-      return { state: 'unknown', message: '通信に失敗しました。再確認し、必要なら再接続して解除してください。' };
+      if (action === 'diagnose') return { state: 'disconnected', ...before, message: '診断に失敗しました。再試行してください。' };
+      return { ...before, state: 'unknown', message: '通信に失敗しました。再確認し、必要なら再接続して解除してください。' };
     } finally {
       this.busy = false;
     }

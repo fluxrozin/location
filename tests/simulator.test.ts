@@ -141,3 +141,27 @@ test('保存済み実機だけに接続後に駅の座標を送り、復帰時�
   assert.deepEqual(calls, ['connect', { latitude: 35.681236, longitude: 139.767125 },
     { latitude: 34.702485, longitude: 135.495951 }, 'clear']);
 });
+
+test('復帰時は経路だけ確認し、状態不明でも診断と解除を許可する', async () => {
+  const calls: string[] = [];
+  const status: import('../simulator').Status = { state: 'active', pairing: 'stored', route: 'vpn', message: '' };
+  const c = new Controller({
+    getStatus: async () => status,
+    connect: async () => { calls.push('connect'); },
+    disconnect: async () => {},
+    resumeSession: async () => { calls.push('resume'); status.state = 'unknown'; },
+    diagnose: async () => { calls.push('diagnose'); throw Error('secret'); },
+    clearLocation: async () => { calls.push('clear'); status.state = 'ready'; },
+    setLocation: async () => { calls.push('set'); },
+  });
+  await c.run('resume');
+  const failed = await c.run('diagnose');
+  assert.equal(failed?.state, 'unknown');
+  assert.equal(failed?.route, 'vpn');
+  assert.doesNotMatch(failed!.message, /secret/);
+  await c.run(stations.東京駅);
+  const first = c.run('clear');
+  assert.equal(await c.run('clear'), undefined);
+  assert.equal((await first)?.state, 'ready');
+  assert.deepEqual(calls, ['resume', 'diagnose', 'clear']);
+});

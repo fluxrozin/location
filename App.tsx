@@ -1,5 +1,5 @@
 import { requireOptionalNativeModule } from 'expo';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Keyboard, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Controller, Mock, parsePoint, stations, type Action, type Simulator, type Status } from './simulator';
 
@@ -36,23 +36,47 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
 }) {
   const [controller] = useState(() => mock ? new Controller(new Mock()) : native && new Controller(native));
   const [status, update] = useState<Status>(controller ? { state: 'disconnected', message: '確認中' } : missing);
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<Action | null>(null);
+  const [stage, setStage] = useState('');
+  const [seconds, setSeconds] = useState(0);
+  const resumePending = useRef(false);
+  const busy = operation !== null;
   const run = useCallback(async (action: Action) => {
-    if (!controller || controller.busy) return;
-    setBusy(true);
-    const result = await controller.run(action);
-    if (result) update(result);
-    setBusy(false);
+    if (!controller) return;
+    if (controller.busy) {
+      if (action === 'resume') resumePending.current = true;
+      return;
+    }
+    setOperation(action);
+    setSeconds(0);
+    setStage(action === 'clear' ? '解除の準備中' : action === 'diagnose' ? 'Bonjour・TCP診断中' : '状態を確認中');
+    const started = Date.now();
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    try {
+      let result = await controller.run(action);
+      if (resumePending.current) {
+        resumePending.current = false;
+        result = await controller.run('resume') ?? result;
+      }
+      if (result) update(result);
+    } finally {
+      clearInterval(timer);
+      setOperation(null);
+    }
   }, [controller]);
 
   useEffect(() => {
+    const progress = !mock ? native?.addListener?.('onProgress', event => setStage(event.stage)) : undefined;
     void run('refresh');
     const sub = AppState.addEventListener('change', state => {
-      if (state === 'active') void run('refresh');
+      if (state === 'active') void run('resume');
     });
-    return () => sub.remove();
-  }, [run]);
+    return () => { sub.remove(); progress?.remove(); };
+  }, [mock, run]);
 
+  const feedback = busy && !mock
+    ? stage + '（' + seconds + '秒）' + (seconds >= 120 ? ' 応答が遅れています。再起動後に状態を確認してください。' : '')
+    : status.message;
   const blocked = busy || !controller || status.state === 'error';
   const disconnected = status.state === 'disconnected';
   const recovery = status.state === 'unknown';
@@ -86,13 +110,14 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
     <Text style={s.notice}>{mock ? 'モック・端末の現在地は変わりません' : '実機の位置を変更します。他のアプリにも影響するため、使用後は必ず解除してください。'}</Text>
     <View style={s.card}>
       <Text style={s.label}>{mock ? '接続状態' : '認証セッション'}　{busy ? '処理中…' : labels[status.state]}</Text>
-      <Text style={s.result} accessibilityLiveRegion="polite">{busy && !mock ? '処理中… 完了までこの画面を開いてください。' : status.message}</Text>
+      <Text style={s.result} accessibilityLiveRegion="polite">{feedback}</Text>
       {!mock && <>
         <Text style={s.result}>設定中はWi-FiとVPNの状態を維持し、マップの現在地で反映と解除を確認してください。</Text>
         {status.state === 'active' || recovery ? null : status.state === 'ready'
           ? <Button title="切断" disabled={busy} onPress={() => run('disconnect')}/>
           : <Button title="認証してDVTに接続" primary disabled={busy || !disconnected || status.pairing !== 'stored'} onPress={() => run('connect')}/>}
-        <Button title="Bonjour・TCP診断" disabled={busy || !native || !disconnected || !!status.fingerprint} onPress={() => run('diagnose')}/>
+        {recovery && <Text style={s.notice}>外部VPNで失敗する場合はClash Miを再接続し、診断してから解除してください。</Text>}
+        <Button title="Bonjour・TCP診断" disabled={!native || routeBlocked} onPress={() => run('diagnose')}/>
       </>}
       <View style={s.row}>
         <Button title={mock ? "再確認" : "状態を再表示"} disabled={busy || !controller} onPress={() => run('refresh')}/>
@@ -124,11 +149,13 @@ function Panel({ mock, switchMode, lat, lon, setLat, setLon }: {
         placeholder="139.767125" value={lon} onChangeText={setLon} editable={!busy}/>
       <View style={s.row}>
         <Button title="設定" primary disabled={cannotSet} onPress={submit}/>
-        <Button title={recovery && !mock ? '再接続して解除' : '解除'} primary={!mock && (recovery || status.state === 'active')} disabled={unavailable} onPress={() => run('clear')}/>
+        <Button title={operation === 'clear' ? '解除処理中…' : recovery && !mock ? '再接続して解除' : '解除'} primary={!mock && (recovery || status.state === 'active')} disabled={unavailable} onPress={() => run('clear')}/>
       </View>
+      {!mock && (operation === 'clear' || recovery || status.state === 'ready') &&
+        <Text style={recovery ? s.notice : s.result}>{feedback}</Text>}
     </View>
     {!mock && <View style={s.card}>
-      <Text style={s.label}>ペアリング　v0.4.0</Text>
+      <Text style={s.label}>ペアリング　v0.4.1</Text>
       {status.pairing === 'stored' ? <>
         <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
         <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>

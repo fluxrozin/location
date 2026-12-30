@@ -5,7 +5,17 @@ enum Failure: Error { case offline }
 final class Stub: DeviceTransport {
   var offline = true
   var lastRoute: ConnectionRoute?
+  var routeValid = true
+  var vpnMissing = false
+  var connections = 0
+  var attempts = 0
+  var failures = 0
+  func verifyRoute(_ route: ConnectionRoute) throws -> Bool {
+    if vpnMissing { throw SessionIssue("VPN経路なし") }
+    return routeValid
+  }
   func connect(route: ConnectionRoute) throws {
+    connections += 1
     lastRoute = route
     if offline { throw Failure.offline }
   }
@@ -15,7 +25,12 @@ final class Stub: DeviceTransport {
     if offline { throw SessionIssue("送信失敗") }
     sent.append([latitude, longitude])
   }
-  func clear() throws { if offline { throw Failure.offline }; clears += 1 }
+  func clear() throws {
+    attempts += 1
+    if offline { throw Failure.offline }
+    if failures > 0 { failures -= 1; throw SessionIssue("位置解除・時間切れ") }
+    clears += 1
+  }
   func close() {}
 }
 
@@ -113,3 +128,40 @@ phone.offline = false
 restored.clear()
 restored.background()
 precondition(restored.status["state"] == "disconnected")
+
+let stale = Stub()
+stale.offline = false
+let recovery = Session(transport: stale, defaults: defaults)
+recovery.selectRoute("vpn")
+recovery.connect()
+recovery.set(["latitude": 0, "longitude": 0])
+recovery.background()
+recovery.resume()
+precondition(recovery.status["state"] == "active" && stale.attempts == 0)
+stale.vpnMissing = true
+recovery.clear()
+precondition(recovery.status["state"] == "unknown" && stale.attempts == 0)
+precondition(recovery.status["message"]!.contains("VPN経路なし"))
+recovery.diagnose { "TCP診断" }
+precondition(recovery.status["message"]!.contains("TCP診断"))
+precondition(Session(transport: stale, defaults: defaults).status["state"] == "unknown")
+stale.vpnMissing = false
+recovery.clear()
+precondition(stale.connections == 2 && stale.clears == 1)
+recovery.set(["latitude": 0, "longitude": 0])
+stale.routeValid = false
+recovery.clear()
+precondition(stale.connections == 3 && stale.attempts == 2)
+stale.routeValid = true
+stale.failures = 1
+recovery.clear()
+precondition(stale.connections == 4 && stale.attempts == 4 && stale.clears == 3)
+stale.failures = 2
+recovery.clear()
+precondition(stale.connections == 5 && stale.attempts == 6)
+precondition(recovery.status["state"] == "unknown" && recovery.status["message"]!.contains("時間切れ"))
+recovery.clear()
+recovery.set(["latitude": 0, "longitude": 0])
+stale.routeValid = false
+recovery.resume()
+precondition(recovery.status["state"] == "unknown" && stale.sent.count == 3)

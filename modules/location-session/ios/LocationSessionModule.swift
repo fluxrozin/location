@@ -4,11 +4,15 @@ import Foundation
 public class LocationSessionModule: Module {
   private let queue = DispatchQueue(label: "jp.rozin.location.session")
   private let store = PairingStore()
-  private lazy var transport = DeveloperTransport(store: store)
+  private lazy var transport = DeveloperTransport(store: store) { [weak self] stage in
+    self?.sendEvent("onProgress", ["stage": stage])
+  }
   private lazy var session = Session(transport: transport, defaults: .standard)
 
   public func definition() -> ModuleDefinition {
     Name("LocationSession")
+    Events("onProgress")
+    AsyncFunction("resumeSession") { self.session.resume() }.runOnQueue(queue)
     AsyncFunction("getStatus") { () -> [String: String] in
       var status = self.session.status
       do { status["pairing"] = try self.store.read() == nil ? "empty" : "stored" }

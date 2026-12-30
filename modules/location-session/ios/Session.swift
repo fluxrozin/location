@@ -43,6 +43,7 @@ enum ConnectionRoute: String {
 }
 
 protocol DeviceTransport {
+  func verifyRoute(_ route: ConnectionRoute) throws -> Bool
   func connect(route: ConnectionRoute) throws
   func send(latitude: Double, longitude: Double) throws
   func clear() throws
@@ -96,8 +97,9 @@ final class Session {
   func resetResults() { results.removeAll() }
 
   func diagnose(_ check: () -> String) {
-    guard state == "disconnected" else { return }
+    guard state == "disconnected" || state == "unknown" else { return }
     message = check()
+    if pending { message += "\n位置解除は未確認です。再接続して解除してください" }
     results[route] = "診断　" + message
   }
 
@@ -137,18 +139,52 @@ final class Session {
     } catch { failedCommand(error) }
   }
 
+  // A surviving DVT handle can still refer to a previous VPN interface.
+  // A successful probe only proves the route, not the DVT session or GPS state.
+  func resume() {
+    guard state == "active", route == .vpn, let transport else { return }
+    do {
+      guard try transport.verifyRoute(route) else {
+        failedCommand(SessionIssue("VPN経路が変わりました"))
+        return
+      }
+      message = "VPN端末内折り返し成功。設定の反映はマップで確認してください"
+    } catch { failedCommand(error) }
+  }
+
   func clear() {
-    if state == "unknown" { connect() }
-    guard let transport, state == "ready" || state == "active" else { return }
+    guard let transport, ["unknown", "ready", "active"].contains(state) else { return }
     pending = true
     defaults?.set(route.rawValue, forKey: recoveryKey)
+    if state != "unknown" {
+      let current: Bool
+      do { current = try transport.verifyRoute(route) }
+      catch { failedCommand(error); return }
+      if current {
+        do {
+          try transport.clear()
+          cleared()
+          return
+        } catch {
+          // A stale channel can time out even when the VPN still works.
+          // Fall through to a single reconnect for this explicit stop only.
+        }
+      }
+      disconnect()
+    }
+    connect()
+    guard state == "active" else { return }
     do {
       try transport.clear()
-      defaults?.removeObject(forKey: recoveryKey)
-      pending = false
-      state = "ready"
-      message = "解除を送信しました。マップで復帰を確認してください"
+      cleared()
     } catch { failedCommand(error) }
+  }
+
+  private func cleared() {
+    defaults?.removeObject(forKey: recoveryKey)
+    pending = false
+    state = "ready"
+    message = "解除を送信しました。マップで復帰を確認してください"
   }
 
   private func failedCommand(_ error: Error) {

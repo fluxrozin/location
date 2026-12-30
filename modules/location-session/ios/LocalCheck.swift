@@ -102,6 +102,14 @@ final class LocalCheck {
   // A VPN interface alone is insufficient. Prove a round trip to a temporary
   // listener before opening the Bonjour service. Never send pairing data here.
   func verifiedInterface(_ route: ConnectionRoute) throws -> UInt32 {
+    do { return try proveInterface(route) }
+    catch {
+      let detail = (error as? SessionIssue)?.message ?? "VPN確認失敗"
+      throw SessionIssue(detail + "。Clash Miを停止し、ループバック設定で再接続してください")
+    }
+  }
+
+  private func proveInterface(_ route: ConnectionRoute) throws -> UInt32 {
     guard route == .vpn else { return 0 }
     let host = route.hosts[0]
     let index = try vpnIndex(host)
