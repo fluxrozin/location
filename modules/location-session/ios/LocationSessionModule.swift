@@ -1,6 +1,7 @@
 import ExpoModulesCore
 import Foundation
 import MapKit
+import UIKit
 
 public class LocationSessionModule: Module {
   private let queue = DispatchQueue(label: "jp.rozin.location.session")
@@ -46,6 +47,12 @@ public class LocationSessionModule: Module {
         promise.resolve(items)
       }
     }.runOnQueue(.main)
+    AsyncFunction("setAwake") { (enabled: Bool) in
+      let app = UIApplication.shared
+      app.isIdleTimerDisabled = enabled && app.applicationState == .active
+    }.runOnQueue(.main)
+    AsyncFunction("checkDVT") { self.session.checkDVT() }.runOnQueue(queue)
+    AsyncFunction("resetTimeline") { self.session.resetTimeline() }.runOnQueue(queue)
     AsyncFunction("resumeSession") { self.session.resume() }.runOnQueue(queue)
     AsyncFunction("getStatus") { () -> [String: String] in
       var status = self.session.status
@@ -98,12 +105,17 @@ public class LocationSessionModule: Module {
       if self.store.fingerprint == nil { self.session.clear() }
     }.runOnQueue(queue)
     AsyncFunction("disconnect") { self.session.disconnect() }.runOnQueue(queue)
+    OnAppEntersForeground {
+      let date = Date()
+      self.queue.async { self.session.foreground(at: date) }
+    }
     OnAppEntersBackground {
-      self.queue.async {
-        self.session.background()
-      }
+      let date = Date()
+      DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
+      self.queue.async { self.session.background(at: date) }
     }
     OnDestroy {
+      DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
       self.queue.async {
         self.session.disconnect()
         self.store.cancel()

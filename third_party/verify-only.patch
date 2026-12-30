@@ -120,3 +120,65 @@
 @@ -110 +110 @@
 -    let res = run_sync(async move { client.set(latitude, longitude).await });
 +    let res = run_sync(async move { crate::run_global_timeout(move || client.set(latitude, longitude)).await });
+@@ -116,0 +117,21 @@
++
++/// Read-only liveness on the location session. 1 = reply, 0 = inconclusive,
++/// -1 = transport closed. Never return device information to the caller.
++/// # Safety
++/// The handle must be live and exclusively held until this call returns.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn location_dvt_probe(handle: *mut LocationSimulationHandle<'static>) -> i32 {
++    if handle.is_null() {
++        return 0;
++    }
++    let client = unsafe { &mut (*handle).0 };
++    crate::run_sync_local(async {
++        let reply = tokio::time::timeout(
++            std::time::Duration::from_secs(4),
++            client.probe(),
++        ).await;
++        if client.transport_closed() { -1 }
++        else if matches!(reply, Ok(Ok(()))) { 1 }
++        else { 0 }
++    })
++}
+--- a/idevice/src/services/dvt/remote_server.rs
++++ b/idevice/src/services/dvt/remote_server.rs
+@@ -1298,0 +1299,8 @@
++    pub(crate) fn transport_closed(&self) -> bool {
++        self.client.shared.closed.load(Ordering::Acquire)
++    }
++
++    pub(crate) async fn probe_channel(&mut self) -> Result<OwnedChannel<R>, IdeviceError> {
++        Ok(self.client.make_channel("com.apple.instruments.server.services.deviceinfo").await?.detach())
++    }
++
+--- a/idevice/src/services/dvt/location_simulation.rs
++++ b/idevice/src/services/dvt/location_simulation.rs
+@@ -52,0 +53 @@
++    health: Option<super::remote_server::OwnedChannel<R>>,
+@@ -70 +71 @@
+-        Ok(Self { channel })
++        Ok(Self { channel, health: None })
+@@ -111,0 +113,21 @@
++
++impl<R: ReadWrite + 'static> LocationSimulationClient<'_, R> {
++    pub fn transport_closed(&self) -> bool {
++        self.channel.transport_closed()
++    }
++
++    pub async fn probe(&mut self) -> Result<(), IdeviceError> {
++        // A separate channel shares the same connection and cannot consume
++        // location replies. Only a nonempty reply is needed for liveness.
++        if self.health.is_none() {
++            self.health = Some(self.channel.probe_channel().await?);
++        }
++        let channel = self.health.as_mut().ok_or_else(||
++            IdeviceError::UnexpectedResponse("no probe channel".into()))?;
++        let reply = channel.call_method_with_reply(Some(Value::String("machKernelName".into())), None).await?;
++        match reply.data {
++            Some(Value::String(name)) if !name.is_empty() => Ok(()),
++            _ => Err(IdeviceError::UnexpectedResponse("no probe reply".into())),
++        }
++    }
++}

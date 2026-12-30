@@ -17,6 +17,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=17.4
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8
 (cd ffi && cargo build --locked --release --target aarch64-apple-ios)
 grep -q location_verified_tunnel ffi/idevice.h
+grep -q location_dvt_probe ffi/idevice.h
 cp ffi/idevice.h swift/include/
 xcodebuild -create-xcframework -library target/aarch64-apple-ios/release/libidevice_ffi.a \
   -headers swift/include -output "$out"

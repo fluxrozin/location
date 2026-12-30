@@ -9,12 +9,23 @@ export type Status = { state: State; message: string;
   pairing?: 'empty' | 'stored' | 'unavailable';
   fingerprint?: string;
   route?: Route;
+  sentAt?: string;
+  backgroundAt?: string;
+  foregroundAt?: string;
+  checkedAt?: string;
+  replyAt?: string;
+  lostAt?: string;
+  clearedAt?: string;
+  health?: 'replied' | 'inconclusive' | 'closed';
   directResult?: string;
   vpnResult?: string;
 };
 export interface Simulator {
   selectRoute?(route: Route): Promise<void>;
   addListener?(name: 'onProgress', listener: (event: { stage: string }) => void): { remove(): void };
+  setAwake?(enabled: boolean): Promise<void>;
+  checkDVT?(): Promise<void>;
+  resetTimeline?(): Promise<void>;
   resumeSession?(): Promise<void>;
   diagnose?(): Promise<void>;
   prepareImport?(): Promise<void>;
@@ -56,7 +67,7 @@ export class Mock implements Simulator {
 }
 
 type PairAction = 'prepareImport' | 'finishImport' | 'cancelImport' | 'removePairing';
-export type Action = PairAction | Route | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
+export type Action = PairAction | Route | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
 
 export class Controller {
   busy = false;
@@ -68,6 +79,15 @@ export class Controller {
     let before: Status | undefined;
     try {
       before = await this.service.getStatus();
+      if (action === 'probe') {
+        if (before.state !== 'active' || !this.service.checkDVT) return before;
+        await this.service.checkDVT();
+        return await this.service.getStatus();
+      }
+      if (action === 'resetTimeline') {
+        await this.service.resetTimeline?.();
+        return await this.service.getStatus();
+      }
       if (action === 'resume') {
         if (before.state !== 'active' || !this.service.resumeSession) return before;
         await this.service.resumeSession();
@@ -118,4 +138,10 @@ export class Controller {
       this.busy = false;
     }
   }
+}
+
+export function elapsed(sentAt: string, now: number): string {
+  const total = Math.max(0, Math.floor((now - Number(sentAt)) / 1000));
+  return [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
+    .map(n => String(n).padStart(2, '0')).join(':');
 }

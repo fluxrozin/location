@@ -42,7 +42,10 @@ enum ConnectionRoute: String {
   }
 }
 
+enum DVTResponse: String { case replied, inconclusive, closed }
+
 protocol DeviceTransport {
+  func probe() -> DVTResponse
   func verifyRoute(_ route: ConnectionRoute) throws -> Bool
   func connect(route: ConnectionRoute) throws
   func send(latitude: Double, longitude: Double) throws
@@ -57,11 +60,14 @@ final class Session {
   private var pending = false
 
   private let defaults: UserDefaults?
+  private var timeline: [String: String] = [:]
+  private let timelineKey = "location.lastSessionTimes"
   private let recoveryKey = "location.pendingRoute"
 
   init(transport: DeviceTransport? = nil, defaults: UserDefaults? = nil) {
     self.transport = transport
     self.defaults = defaults
+    timeline = defaults?.dictionary(forKey: timelineKey) as? [String: String] ?? [:]
     if let saved = defaults?.string(forKey: recoveryKey), let previous = ConnectionRoute(rawValue: saved) {
       route = previous
       pending = true
@@ -80,6 +86,9 @@ final class Session {
     var info = ["state": state, "message": message, "route": route.rawValue]
     info["directResult"] = results[.direct]
     info["vpnResult"] = results[.vpn]
+    for key in ["sentAt", "backgroundAt", "foregroundAt", "checkedAt", "replyAt", "lostAt", "health", "clearedAt"] {
+      info[key] = timeline[key]
+    }
     return info
   }
 
@@ -94,7 +103,24 @@ final class Session {
     message = next == .vpn ? "外部VPNを選択しました" : "直接接続を選択しました"
   }
 
-  func resetResults() { results.removeAll() }
+  func resetResults() {
+    results.removeAll()
+    resetTimeline()
+  }
+
+  func resetTimeline() {
+    timeline.removeAll()
+    defaults?.removeObject(forKey: timelineKey)
+  }
+
+  private func stamp(_ key: String, at date: Date = Date()) {
+    timeline[key] = String(Int64(date.timeIntervalSince1970 * 1000))
+    defaults?.set(timeline, forKey: timelineKey)
+  }
+
+  func foreground(at date: Date) {
+    if pending { stamp("foregroundAt", at: date) }
+  }
 
   func diagnose(_ check: () -> String) {
     guard state == "disconnected" || state == "unknown" else { return }
@@ -135,6 +161,8 @@ final class Session {
     do {
       try transport.send(latitude: lat, longitude: lon)
       state = "active"
+      timeline.removeAll()
+      stamp("sentAt")
       message = "設定送信済み（\(lat), \(lon)）。マップで反映を確認してください"
     } catch { failedCommand(error) }
   }
@@ -142,14 +170,31 @@ final class Session {
   // A surviving DVT handle can still refer to a previous VPN interface.
   // A successful probe only proves the route, not the DVT session or GPS state.
   func resume() {
-    guard state == "active", route == .vpn, let transport else { return }
+    guard state == "active", let transport else { return }
     do {
       guard try transport.verifyRoute(route) else {
         failedCommand(SessionIssue("VPN経路が変わりました"))
         return
       }
-      message = "VPN端末内折り返し成功。設定の反映はマップで確認してください"
+      checkDVT()
     } catch { failedCommand(error) }
+  }
+
+  // The probe shares DVT with the position channel and never sends coordinates.
+  func checkDVT() {
+    guard state == "active", let transport else { return }
+    let reply = transport.probe()
+    timeline["health"] = reply.rawValue
+    stamp("checkedAt")
+    switch reply {
+    case .replied:
+      stamp("replyAt")
+      message = "DVT応答あり。位置の反映はマップで確認してください"
+    case .inconclusive:
+      message = "DVT応答未確認。位置はマップで確認し、必要なら解除してください"
+    case .closed:
+      failedCommand(SessionIssue("DVT切断を検知しました"))
+    }
   }
 
   func clear() {
@@ -184,6 +229,7 @@ final class Session {
     defaults?.removeObject(forKey: recoveryKey)
     pending = false
     state = "ready"
+    stamp("clearedAt")
     message = "解除を送信しました。マップで復帰を確認してください"
   }
 
@@ -193,7 +239,8 @@ final class Session {
     message = detail + "。復帰は未確認です。接続環境を確認し、解除を再試行してください"
   }
 
-  func background() {
+  func background(at date: Date = Date()) {
+    if pending { stamp("backgroundAt", at: date) }
     if state == "ready" { disconnect() }
     if state == "active" {
       message = "設定送信済み・現在の反映は未確認です。終了時は解除してください"
@@ -202,6 +249,7 @@ final class Session {
 
   func disconnect() {
     guard let transport else { return }
+    if pending && state == "active" { stamp("lostAt") }
     transport.close()
     state = pending ? "unknown" : "disconnected"
     message = pending ? "復帰は未確認です。再接続して解除してください" : "切断しました"

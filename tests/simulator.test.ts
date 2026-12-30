@@ -1,7 +1,7 @@
 import { addPlace, decodeLibrary, emptyLibrary, key, place, record, validPoint } from '../places';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Controller, Mock, parsePoint, stations } from '../simulator';
+import { Controller, Mock, elapsed, parsePoint, stations } from '../simulator';
 
 const point = { latitude: -90, longitude: 180 };
 test('境界、負数、ゼロ', () => {
@@ -194,4 +194,29 @@ test('初回と読込不能を区別し、不正な保存内容を拒否する',
   for (const data of [null, '{', '{}', JSON.stringify({ ...emptyLibrary, favorites: [null] }),
     JSON.stringify({ ...emptyLibrary, history: [{ name: '', latitude: 0, longitude: 190 }] })])
     assert.throws(() => decodeLibrary(data));
+});
+
+test('経過時間はバックグラウンド中の時間を含み、時刻の巻き戻しで負にならない', () => {
+  assert.equal(elapsed('1000', 301000), '00:05:00');
+  assert.equal(elapsed('1000', 3662000), '01:01:01');
+  assert.equal(elapsed('1000', 0), '00:00:00');
+});
+
+test('DVT確認は設定中のみで再接続、位置送信、解除を行わない', async () => {
+  const calls: string[] = [];
+  const status: import('../simulator').Status = { state: 'unknown', pairing: 'stored', message: '' };
+  const c = new Controller({
+    getStatus: async () => status,
+    connect: async () => { calls.push('connect'); },
+    disconnect: async () => {},
+    checkDVT: async () => { calls.push('probe'); status.health = 'replied'; },
+    setLocation: async () => { calls.push('set'); },
+    clearLocation: async () => { calls.push('clear'); },
+  });
+  await c.run('probe');
+  status.state = 'active';
+  const first = c.run('probe');
+  assert.equal(await c.run('probe'), undefined);
+  assert.equal((await first)?.health, 'replied');
+  assert.deepEqual(calls, ['probe']);
 });

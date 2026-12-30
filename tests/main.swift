@@ -5,6 +5,9 @@ enum Failure: Error { case offline }
 final class Stub: DeviceTransport {
   var offline = true
   var lastRoute: ConnectionRoute?
+  var reply = DVTResponse.replied
+  var probes = 0
+  func probe() -> DVTResponse { probes += 1; return reply }
   var routeValid = true
   var vpnMissing = false
   var connections = 0
@@ -165,3 +168,31 @@ recovery.set(["latitude": 0, "longitude": 0])
 stale.routeValid = false
 recovery.resume()
 precondition(recovery.status["state"] == "unknown" && stale.sent.count == 3)
+
+let monitored = Stub()
+monitored.offline = false
+let check = Session(transport: monitored, defaults: defaults)
+check.checkDVT()
+precondition(monitored.probes == 0)
+check.connect()
+check.set(["latitude": 1, "longitude": 2])
+let sentAt = check.status["sentAt"]
+precondition(sentAt != nil)
+check.background(at: Date(timeIntervalSince1970: 50))
+check.foreground(at: Date(timeIntervalSince1970: 350))
+check.resume()
+precondition(check.status["backgroundAt"] == "50000" && check.status["foregroundAt"] == "350000")
+precondition(check.status["health"] == "replied" && check.status["replyAt"] != nil)
+monitored.reply = .inconclusive
+check.checkDVT()
+precondition(check.status["state"] == "active" && check.status["health"] == "inconclusive")
+monitored.reply = .closed
+check.checkDVT()
+precondition(check.status["state"] == "unknown" && check.status["lostAt"] != nil)
+precondition(monitored.sent.count == 1 && monitored.clears == 0 && monitored.probes == 3)
+let afterRestart = Session(transport: monitored, defaults: defaults)
+precondition(afterRestart.status["sentAt"] == sentAt)
+afterRestart.resetTimeline()
+precondition(afterRestart.status["state"] == "unknown" && afterRestart.status["sentAt"] == nil)
+afterRestart.clear()
+precondition(afterRestart.status["clearedAt"] != nil && monitored.clears == 1)

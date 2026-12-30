@@ -121,6 +121,16 @@ final class DeveloperTransport: DeviceTransport {
     try check(location_simulation_set(channel, latitude, longitude), "位置設定")
   }
 
+  func probe() -> DVTResponse {
+    guard let simulation else { return .inconclusive }
+    progress("DVT応答を確認中")
+    switch location_dvt_probe(simulation) {
+    case 1: return .replied
+    case -1: return .closed
+    default: return .inconclusive
+    }
+  }
+
   func clear() throws {
     let channel = try locationChannel()
     progress("位置解除の応答待ち")

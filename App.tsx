@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Keyboard, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
-import { Controller, Mock, type Action, type Simulator, type Status } from './simulator';
+import { Alert, AppState, Keyboard, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Switch, Text, View } from 'react-native';
+import { Controller, Mock, elapsed, type Action, type Simulator, type Status } from './simulator';
 
 import { PlacePicker, PlaceList, type Places, type Tab } from './PlacePicker';
 import { record, type Place } from './places';
@@ -19,6 +19,22 @@ function Button({ title, onPress, disabled, primary = false }: {
     <Text style={[s.action, primary && { color: 'white' }]}>{title}</Text>
   </Pressable>;
 }
+
+function Elapsed({ since }: { since: string }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <Text style={s.clock}>送信から {elapsed(since, now)}</Text>;
+}
+
+const healthLabel = { replied: '応答あり', inconclusive: '応答未確認', closed: '切断検知' };
+const times = [
+  ['sentAt', '位置設定の送信'], ['backgroundAt', 'バックグラウンド移行'],
+  ['foregroundAt', '前面に復帰'], ['checkedAt', 'DVT確認'], ['replyAt', '最後のDVT応答'],
+  ['lostAt', '接続を破棄'], ['clearedAt', '解除の送信'],
+] as const;
 
 export default function App() {
   const [mock, setMock] = useState(false);
@@ -39,6 +55,8 @@ function Panel({ mock, switchMode, places }: {
   const [operation, setOperation] = useState<Action | null>(null);
   const [stage, setStage] = useState('');
   const [seconds, setSeconds] = useState(0);
+  const [keepAwake, setKeepAwake] = useState(false);
+  const [foreground, setForeground] = useState(AppState.currentState === 'active');
   const resumePending = useRef(false);
   const busy = operation !== null;
   const run = useCallback(async (action: Action) => {
@@ -71,10 +89,28 @@ function Panel({ mock, switchMode, places }: {
     const progress = !mock ? native?.addListener?.('onProgress', event => setStage(event.stage)) : undefined;
     void run('refresh');
     const sub = AppState.addEventListener('change', state => {
+      setForeground(state === 'active');
       if (state === 'active') void run('resume');
     });
     return () => { sub.remove(); progress?.remove(); };
   }, [mock, run]);
+
+  const monitoring = !mock && foreground && status.state === 'active';
+  useEffect(() => {
+    if (!monitoring || !keepAwake || !native?.setAwake) return;
+    void native.setAwake(true).catch(() => {
+      setKeepAwake(false);
+      Alert.alert('自動ロック防止を有効にできませんでした');
+    });
+    return () => { void native?.setAwake?.(false).catch(() => {}); };
+  }, [monitoring, keepAwake]);
+  useEffect(() => {
+    if (!monitoring || status.health === 'inconclusive') return;
+    const id = setInterval(() => {
+      if (AppState.currentState === 'active') void run('probe');
+    }, 60000);
+    return () => clearInterval(id);
+  }, [monitoring, run, status.health, status.sentAt]);
 
   const feedback = busy && !mock
     ? stage + '（' + seconds + '秒）' + (seconds >= 120 ? ' 応答が遅れています。再起動後に状態を確認してください。' : '')
@@ -103,6 +139,7 @@ function Panel({ mock, switchMode, places }: {
       <View style={s.row}>
         <View style={{ flex: 1 }}>
           <Text style={s.title}>Location</Text>
+          {status.sentAt && !status.clearedAt && <Elapsed since={status.sentAt}/> }
           <Text style={s.label}>{mock ? 'モック' : status.route === 'vpn' ? '実機・外部VPN' : '実機・直接'}　{busy ? '処理中' : labels[status.state]}</Text>
         </View>
         <Pressable accessibilityRole="button" disabled={unavailable} onPress={() => { Keyboard.dismiss(); void run('clear'); }}
@@ -110,6 +147,8 @@ function Panel({ mock, switchMode, places }: {
           <Text style={s.clearLabel}>{clearTitle}</Text>
         </Pressable>
       </View>
+      {status.health && status.state === 'active' &&
+        <Text style={s.label}>DVT　{healthLabel[status.health]}・位置の維持は未確認</Text>}
       <Text style={s.notice} accessibilityLiveRegion="polite" numberOfLines={2}>{feedback}</Text>
       <View style={s.row}>
         {(['地図', 'お気に入り', '履歴', '接続'] as const).map(name =>
@@ -151,6 +190,21 @@ function Panel({ mock, switchMode, places }: {
           {mock && <Button title="切断" disabled={blocked || status.state === 'disconnected'} onPress={() => run('disconnect')}/>}
         </View>
       </View>
+      {!mock && native && <View style={s.card}>
+        <Text style={s.label}>継続性テスト</Text>
+        <View style={[s.row, { alignItems: 'center' }]}>
+          <Text style={[s.result, { flex: 1 }]}>設定中の自動ロックを防ぐ</Text>
+          <Switch accessibilityLabel="設定中の自動ロックを防ぐ" value={keepAwake} onValueChange={setKeepAwake}/>
+        </View>
+        <Text style={s.notice}>前面表示中のみ有効です。手動ロックは可能です。試験後はオフにしてください。</Text>
+        <Button title="DVT応答を確認" disabled={busy || !monitoring} onPress={() => run('probe')}/>
+        <Text style={s.result}>設定中は前面で約1分ごとと復帰時に確認します。DVT応答だけでは位置の維持を判断できません。</Text>
+        {status.health && <Text style={s.label}>直近のDVT確認　{healthLabel[status.health]}</Text>}
+        {times.map(([field, title]) => status[field] &&
+          <Text key={field} style={s.result}>{title}　{new Date(Number(status[field])).toLocaleString('ja-JP')}</Text>)}
+        {times.some(([field]) => status[field]) &&
+          <Button title="診断時刻を消去" disabled={busy || status.state === 'active' || recovery} onPress={() => run('resetTimeline')}/>}
+      </View>}
       {!mock && status.route && <View style={s.card}>
         <Text style={s.label}>接続方式</Text>
         <View style={s.row}>
@@ -162,7 +216,7 @@ function Panel({ mock, switchMode, places }: {
           : 'この端末のIPv4、IPv6の順に試します。'}</Text>
       </View>}
       {!mock && <View style={s.card}>
-        <Text style={s.label}>ペアリング　v0.5.0</Text>
+        <Text style={s.label}>ペアリング　v0.5.1</Text>
         {status.pairing === 'stored' ? <>
           <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
           <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>
@@ -193,6 +247,7 @@ const s = StyleSheet.create({
   code: { fontSize: 22, fontWeight: '700', color: '#095dcc', letterSpacing: 2 },
   page: { flex: 1, backgroundColor: '#f2f4f8' },
   body: { padding: 14, gap: 10, maxWidth: 580, width: '100%', alignSelf: 'center' },
+  clock: { fontSize: 14, fontWeight: '600', color: '#095dcc', fontVariant: ['tabular-nums'] },
   banner: { backgroundColor: 'white', paddingHorizontal: 16, paddingVertical: 10, gap: 9 },
   title: { fontWeight: '800', fontSize: 24, color: '#122338', marginBottom: 3 },
   clear: { minWidth: 84, minHeight: 48, borderRadius: 14, paddingHorizontal: 12, backgroundColor: '#b23730', alignItems: 'center', justifyContent: 'center' },
