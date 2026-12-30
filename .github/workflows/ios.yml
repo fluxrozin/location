@@ -43,7 +43,7 @@ jobs:
         run: |
           xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.4 -typecheck \
             -I IDevice.xcframework/ios-arm64/Headers \
-            LocalCheck.swift PairingStore.swift DeveloperTransport.swift Session.swift
+            LocalCheck.swift PairingStore.swift DeveloperTransport.swift Session.swift BackgroundTrial.swift
       - run: swiftc modules/location-session/ios/Session.swift tests/main.swift -o "$RUNNER_TEMP/session" && "$RUNNER_TEMP/session"
       - run: gem install cocoapods -v 1.16.2 --no-document
       - run: bash scripts/ipa.sh

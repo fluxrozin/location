@@ -9,6 +9,8 @@ export type Status = { state: State; message: string;
   pairing?: 'empty' | 'stored' | 'unavailable';
   fingerprint?: string;
   route?: Route;
+  trial?: string;
+  trialState?: 'idle' | 'waiting' | 'running';
   sentAt?: string;
   backgroundAt?: string;
   foregroundAt?: string;
@@ -23,6 +25,8 @@ export type Status = { state: State; message: string;
 export interface Simulator {
   selectRoute?(route: Route): Promise<void>;
   addListener?(name: 'onProgress', listener: (event: { stage: string }) => void): { remove(): void };
+  startTrial?(): Promise<void>;
+  stopTrial?(): Promise<void>;
   setAwake?(enabled: boolean): Promise<void>;
   checkDVT?(): Promise<void>;
   resetTimeline?(): Promise<void>;
@@ -67,7 +71,7 @@ export class Mock implements Simulator {
 }
 
 type PairAction = 'prepareImport' | 'finishImport' | 'cancelImport' | 'removePairing';
-export type Action = PairAction | Route | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
+export type Action = PairAction | Route | 'startTrial' | 'stopTrial' | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
 
 export class Controller {
   busy = false;
@@ -79,6 +83,15 @@ export class Controller {
     let before: Status | undefined;
     try {
       before = await this.service.getStatus();
+      const testing = before.trialState === 'waiting' || before.trialState === 'running';
+      if (action === 'startTrial' || action === 'stopTrial') {
+        if (!this.service[action] || (action === 'startTrial'
+          ? testing || before.state !== 'active' || before.pairing !== 'stored'
+          : !testing)) return before;
+        await this.service[action]();
+        return await this.service.getStatus();
+      }
+      if (testing && (typeof action === 'object' || action === 'probe' || action === 'resetTimeline')) return before;
       if (action === 'probe') {
         if (before.state !== 'active' || !this.service.checkDVT) return before;
         await this.service.checkDVT();

@@ -57,6 +57,7 @@ function Panel({ mock, switchMode, places }: {
   const [seconds, setSeconds] = useState(0);
   const [keepAwake, setKeepAwake] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  const actionID = useRef(0);
   const resumePending = useRef(false);
   const busy = operation !== null;
   const run = useCallback(async (action: Action) => {
@@ -65,6 +66,7 @@ function Panel({ mock, switchMode, places }: {
       if (action === 'resume') resumePending.current = true;
       return;
     }
+    actionID.current++;
     setOperation(action);
     setSeconds(0);
     setStage(action === 'clear' ? '解除の準備中' : action === 'diagnose' ? 'Bonjour・TCP診断中' : '状態を確認中');
@@ -95,6 +97,26 @@ function Panel({ mock, switchMode, places }: {
     return () => { sub.remove(); progress?.remove(); };
   }, [mock, run]);
 
+  const testing = status.trialState === 'waiting' || status.trialState === 'running';
+  useEffect(() => {
+    if (!testing || !foreground || !controller) return;
+    let mounted = true;
+    let polling = false;
+    const id = setInterval(async () => {
+      if (controller.busy || polling || !native) return;
+      const current = actionID.current;
+      polling = true;
+      try {
+        const result = await native.getStatus();
+        if (mounted && current === actionID.current) update(result);
+      } catch {
+        // The next poll or a manual refresh can restore the current status.
+      } finally {
+        polling = false;
+      }
+    }, 2000);
+    return () => { mounted = false; clearInterval(id); };
+  }, [testing, foreground, controller]);
   const monitoring = !mock && foreground && status.state === 'active';
   useEffect(() => {
     if (!monitoring || !keepAwake || !native?.setAwake) return;
@@ -105,12 +127,12 @@ function Panel({ mock, switchMode, places }: {
     return () => { void native?.setAwake?.(false).catch(() => {}); };
   }, [monitoring, keepAwake]);
   useEffect(() => {
-    if (!monitoring || status.health === 'inconclusive') return;
+    if (!monitoring || testing || status.health === 'inconclusive') return;
     const id = setInterval(() => {
       if (AppState.currentState === 'active') void run('probe');
     }, 60000);
     return () => clearInterval(id);
-  }, [monitoring, run, status.health, status.sentAt]);
+  }, [monitoring, testing, run, status.health, status.sentAt]);
 
   const feedback = busy && !mock
     ? stage + '（' + seconds + '秒）' + (seconds >= 120 ? ' 応答が遅れています。再起動後に状態を確認してください。' : '')
@@ -120,7 +142,7 @@ function Panel({ mock, switchMode, places }: {
   const recovery = status.state === 'unknown';
   const routeBlocked = busy || (!disconnected && !recovery) || !!status.fingerprint;
   const unavailable = blocked || (!mock && (status.pairing !== 'stored' || !!status.fingerprint));
-  const cannotSet = unavailable || (!mock && recovery);
+  const cannotSet = testing || unavailable || (!mock && recovery);
   async function move(item: Place) {
     Keyboard.dismiss();
     if (cannotSet) return;
@@ -191,14 +213,22 @@ function Panel({ mock, switchMode, places }: {
         </View>
       </View>
       {!mock && native && <View style={s.card}>
+        <Text style={s.label}>5分間のバックグラウンド診断</Text>
+        <Text style={s.result}>位置を設定し、診断を開始します。「測定中」が出たらマップへ移動してください。15秒ごとにDVT応答を確認します。</Text>
+        <Button title={testing ? '診断を中止' : '5分間の診断を開始'} primary={!testing}
+          disabled={busy || (!testing && !monitoring)} onPress={() => run(testing ? 'stopTrial' : 'startTrial')}/>
+        {!!status.trial && <Text style={s.result} accessibilityLiveRegion="polite">{status.trial}</Text>}
+        <Text style={s.notice}>iOS 26以降。診断の完了・中止後も位置は自動解除されません。最後に「解除」を押してください。</Text>
+      </View>}
+      {!mock && native && <View style={s.card}>
         <Text style={s.label}>継続性テスト</Text>
         <View style={[s.row, { alignItems: 'center' }]}>
           <Text style={[s.result, { flex: 1 }]}>設定中の自動ロックを防ぐ</Text>
           <Switch accessibilityLabel="設定中の自動ロックを防ぐ" value={keepAwake} onValueChange={setKeepAwake}/>
         </View>
         <Text style={s.notice}>前面表示中のみ有効です。手動ロックは可能です。試験後はオフにしてください。</Text>
-        <Button title="DVT応答を確認" disabled={busy || !monitoring} onPress={() => run('probe')}/>
-        <Text style={s.result}>設定中は前面で約1分ごとと復帰時に確認します。DVT応答だけでは位置の維持を判断できません。</Text>
+        <Button title="DVT応答を確認" disabled={busy || !monitoring || testing} onPress={() => run('probe')}/>
+        <Text style={s.result}>通常は設定中に前面で約1分ごとと復帰時に確認します。DVT応答だけでは位置の維持を判断できません。</Text>
         {status.health && <Text style={s.label}>直近のDVT確認　{healthLabel[status.health]}</Text>}
         {times.map(([field, title]) => status[field] &&
           <Text key={field} style={s.result}>{title}　{new Date(Number(status[field])).toLocaleString('ja-JP')}</Text>)}
@@ -216,7 +246,7 @@ function Panel({ mock, switchMode, places }: {
           : 'この端末のIPv4、IPv6の順に試します。'}</Text>
       </View>}
       {!mock && <View style={s.card}>
-        <Text style={s.label}>ペアリング　v0.5.1</Text>
+        <Text style={s.label}>ペアリング　v0.5.2</Text>
         {status.pairing === 'stored' ? <>
           <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
           <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>

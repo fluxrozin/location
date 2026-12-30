@@ -60,6 +60,13 @@ final class Session {
   private var pending = false
 
   private let defaults: UserDefaults?
+  private(set) var inBackground = false
+  var lastTrial: String { timeline["trial"] ?? "" }
+  func saveTrial(_ value: String) {
+    timeline["trial"] = value
+    defaults?.set(timeline, forKey: timelineKey)
+  }
+
   private var timeline: [String: String] = [:]
   private let timelineKey = "location.lastSessionTimes"
   private let recoveryKey = "location.pendingRoute"
@@ -119,6 +126,7 @@ final class Session {
   }
 
   func foreground(at date: Date) {
+    inBackground = false
     if pending { stamp("foregroundAt", at: date) }
   }
 
@@ -181,8 +189,9 @@ final class Session {
   }
 
   // The probe shares DVT with the position channel and never sends coordinates.
-  func checkDVT() {
-    guard state == "active", let transport else { return }
+  @discardableResult
+  func checkDVT() -> DVTResponse {
+    guard state == "active", let transport else { return .inconclusive }
     let reply = transport.probe()
     timeline["health"] = reply.rawValue
     stamp("checkedAt")
@@ -195,6 +204,7 @@ final class Session {
     case .closed:
       failedCommand(SessionIssue("DVT切断を検知しました"))
     }
+    return reply
   }
 
   func clear() {
@@ -240,6 +250,7 @@ final class Session {
   }
 
   func background(at date: Date = Date()) {
+    inBackground = true
     if pending { stamp("backgroundAt", at: date) }
     if state == "ready" { disconnect() }
     if state == "active" {
@@ -253,5 +264,30 @@ final class Session {
     transport.close()
     state = pending ? "unknown" : "disconnected"
     message = pending ? "復帰は未確認です。再接続して解除してください" : "切断しました"
+  }
+}
+
+// Initial observation and 20 intervals. A late wake-up cannot fill missing slots.
+struct TrialSamples {
+  static let count = 21
+  private(set) var total = 0
+  private var replies = 0
+  private var backgroundReplies = 0
+  private var elapsed = 0
+  private var gap = false
+
+  mutating func add(elapsed seconds: Int, background: Bool, replied: Bool) {
+    if abs(seconds - total * 15) > 5 { gap = true }
+    elapsed = seconds
+    total += 1
+    if replied {
+      replies += 1
+      if background { backgroundReplies += 1 }
+    }
+  }
+
+  var complete: Bool { !gap && total == Self.count && replies == total && elapsed >= 300 }
+  var summary: String {
+    "\(elapsed)秒・応答\(replies)/\(Self.count)回（背景で\(backgroundReplies)回）"
   }
 }

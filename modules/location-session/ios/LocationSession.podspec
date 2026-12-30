@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name = 'LocationSession'
-  s.version = '0.5.1'
+  s.version = '0.5.2'
   s.summary = 'Location device session'
   s.author = 'Location'
   s.homepage = 'https://rozin.jp'
@@ -12,7 +12,7 @@ Pod::Spec.new do |s|
   s.dependency 'ExpoModulesCore'
   s.source_files = '*.swift'
   s.vendored_frameworks = 'IDevice.xcframework'
-  s.frameworks = 'Security', 'SystemConfiguration', 'MapKit'
+  s.frameworks = 'Security', 'SystemConfiguration', 'MapKit', 'BackgroundTasks'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
   }

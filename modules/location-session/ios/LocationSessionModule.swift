@@ -14,6 +14,8 @@ public class LocationSessionModule: Module {
   }
   private lazy var session = Session(transport: transport, defaults: .standard)
 
+  private lazy var trial = BackgroundTrial(queue: queue, session: session)
+
   public func definition() -> ModuleDefinition {
     Name("LocationSession")
     Events("onProgress")
@@ -51,11 +53,22 @@ public class LocationSessionModule: Module {
       let app = UIApplication.shared
       app.isIdleTimerDisabled = enabled && app.applicationState == .active
     }.runOnQueue(.main)
-    AsyncFunction("checkDVT") { self.session.checkDVT() }.runOnQueue(queue)
-    AsyncFunction("resetTimeline") { self.session.resetTimeline() }.runOnQueue(queue)
-    AsyncFunction("resumeSession") { self.session.resume() }.runOnQueue(queue)
+    AsyncFunction("startTrial") { self.trial.start() }.runOnQueue(queue)
+    AsyncFunction("stopTrial") { self.trial.stop() }.runOnQueue(queue)
+    AsyncFunction("checkDVT") {
+      if !self.trial.running { self.session.checkDVT() }
+    }.runOnQueue(queue)
+    AsyncFunction("resetTimeline") {
+      guard !self.trial.running else { return }
+      self.trial.reset()
+      self.session.resetTimeline()
+    }.runOnQueue(queue)
+    AsyncFunction("resumeSession") {
+      if !self.trial.running { self.session.resume() }
+    }.runOnQueue(queue)
     AsyncFunction("getStatus") { () -> [String: String] in
       var status = self.session.status
+      status.merge(self.trial.report()) { _, new in new }
       do { status["pairing"] = try self.store.read() == nil ? "empty" : "stored" }
       catch { status["pairing"] = "unavailable" }
       status["fingerprint"] = self.store.fingerprint
@@ -77,6 +90,7 @@ public class LocationSessionModule: Module {
     AsyncFunction("finishImport") {
       self.session.pairing {
         try self.store.receive()
+        self.trial.reset()
         self.session.resetResults()
         return "このiPhoneのKeychainに保存しました。USBを外して接続できます"
       }
@@ -90,6 +104,7 @@ public class LocationSessionModule: Module {
     AsyncFunction("removePairing") {
       self.session.pairing {
         try self.store.remove()
+        self.trial.reset()
         self.session.resetResults()
         return "このアプリのペアリング情報を削除しました"
       }
@@ -99,12 +114,15 @@ public class LocationSessionModule: Module {
       self.session.connect { "\(self.transport.family)・RemotePairing認証、RSD、DVT接続成功" }
     }.runOnQueue(queue)
     AsyncFunction("setLocation") { (point: [String: Double]) in
-      if self.store.fingerprint == nil { self.session.set(point) }
+      guard self.store.fingerprint == nil && !self.trial.running else { return }
+      self.session.set(point)
+      if self.session.status["state"] == "active" { self.trial.reset() }
     }.runOnQueue(queue)
     AsyncFunction("clearLocation") {
+      self.trial.stop("解除のため診断終了")
       if self.store.fingerprint == nil { self.session.clear() }
     }.runOnQueue(queue)
-    AsyncFunction("disconnect") { self.session.disconnect() }.runOnQueue(queue)
+    AsyncFunction("disconnect") { self.trial.stop(); self.session.disconnect() }.runOnQueue(queue)
     OnAppEntersForeground {
       let date = Date()
       self.queue.async { self.session.foreground(at: date) }
@@ -117,6 +135,7 @@ public class LocationSessionModule: Module {
     OnDestroy {
       DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
       self.queue.async {
+        self.trial.stop("アプリ終了")
         self.session.disconnect()
         self.store.cancel()
       }

@@ -2,11 +2,13 @@
   "expo": {
     "name": "Location",
     "slug": "location",
-    "version": "0.5.1",
+    "version": "0.5.2",
     "ios": {
       "bundleIdentifier": "jp.rozin.location",
-      "buildNumber": "10",
+      "buildNumber": "11",
       "infoPlist": {
+        "UIBackgroundModes": ["processing"],
+        "BGTaskSchedulerPermittedIdentifiers": ["jp.rozin.location.*"],
         "NSBonjourServices": [
           "_remotepairing._tcp"
         ],

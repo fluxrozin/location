@@ -220,3 +220,22 @@ test('DVT確認は設定中のみで再接続、位置送信、解除を行わ�
   assert.equal((await first)?.health, 'replied');
   assert.deepEqual(calls, ['probe']);
 });
+
+test('5分診断の二重開始と位置の再送を拒否し、診断中も解除できる', async () => {
+  const calls: string[] = [];
+  const status: import('../simulator').Status = { state: 'ready', pairing: 'stored', message: '', trialState: 'idle' };
+  const c = new Controller({
+    getStatus: async () => status, connect: async () => {}, disconnect: async () => {},
+    startTrial: async () => { calls.push('start'); status.trialState = 'running'; },
+    stopTrial: async () => { calls.push('stop'); status.trialState = 'idle'; },
+    setLocation: async () => { calls.push('set'); },
+    clearLocation: async () => { calls.push('clear'); },
+    checkDVT: async () => { calls.push('probe'); },
+  });
+  await c.run('startTrial');
+  assert.equal(calls.length, 0);
+  status.state = 'active';
+  for (const action of ['startTrial', 'startTrial', 'probe', point, 'stopTrial', 'startTrial', 'clear'] as const)
+    await c.run(action);
+  assert.deepEqual(calls, ['start', 'stop', 'start', 'clear']);
+});

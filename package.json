@@ -1,7 +1,7 @@
 {
   "name": "location",
   "private": true,
-  "version": "0.5.1",
+  "version": "0.5.2",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
