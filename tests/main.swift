@@ -443,3 +443,75 @@ func testPositionEnd() {
 }
 testMotionSummary()
 testPositionEnd()
+
+func testStepsAndTurns() {
+  var walk = WalkSegment(started: 0)
+  walk.bearing.compass(359, accuracy: 5, at: 0)
+  walk.bearing.compass(1, accuracy: 5, at: 0.2)
+  walk.bearing.turn(0, at: 0.2)
+  precondition(abs(walk.bearing.direction(at: 0.3)!) < 0.02)
+  let north = walk.advance(count: 2, meters: 1.5, at: 1, now: 1, from: origin)!
+  precondition(north.0.latitude > 0 && abs(origin.distance(to: north.0) - 1.5) < 0.001)
+  walk.bearing.turn(-.pi / 2, at: 1.1)
+  precondition(walk.advance(count: 2, meters: 1.5, at: 1.5, now: 1.5, from: north.0) == nil)
+  let right = walk.advance(count: 3, meters: 2.3, at: 2, now: 2, from: north.0)!
+  precondition(right.0.longitude > north.0.longitude && abs(right.1 - 0.8) < 0.001)
+  precondition(walk.advance(count: 4, meters: 3, at: 2, now: 2.2, from: right.0) == nil)
+  precondition(walk.advance(count: 4, meters: 120, at: 2.5, now: 2.5, from: right.0) == nil)
+  precondition(walk.advance(count: 5, meters: 121, at: 3, now: 10, from: right.0) == nil)
+  precondition(walk.bearing.direction(at: 10) == nil)
+  walk.bearing.turn(1, at: 10)
+  walk.bearing.compass(90, accuracy: 60, at: 10)
+  precondition(walk.bearing.direction(at: 10) == nil)
+  walk.bearing.compass(90, accuracy: 8, at: 10.1)
+  precondition(walk.advance(count: 7, meters: 123, at: 10.2, now: 10.2, from: right.0) == nil)
+  let fresh = walk.advance(count: 8, meters: 124, at: 10.9, now: 10.9, from: right.0)
+  precondition(fresh?.1 == 1)
+}
+
+func testWalkingSession() {
+  let device = Stub()
+  device.offline = false
+  let session = Session(transport: device)
+  var id: UUID?
+  let walk = Walking(session: session) { id = $0 }
+  session.onPositionEnd = { [weak walk] in walk?.stop() }
+  session.connect()
+  precondition(walk.start(origin.values))
+  let initial = id!
+  let now = Date().timeIntervalSince1970 + 1
+  func send(_ token: UUID, _ event: WalkEvent, background: Bool = true) {
+    walk.receive(event, id: token, allowBackground: background, now: now)
+  }
+  func step(_ token: UUID) {
+    send(token, .compass(degrees: 90, accuracy: 5, at: now))
+    send(token, .yaw(radians: 0, at: now))
+    send(token, .steps(count: 2, meters: 1.5, at: now))
+  }
+  step(initial)
+  precondition(device.sent.count == 2 && walk.report()["walkSteps"] == "2")
+  walk.pause()
+  step(initial)
+  precondition(device.sent.count == 2 && id == nil)
+  walk.resume()
+  let second = id!
+  step(initial)
+  session.background()
+  step(second)
+  precondition(device.sent.count == 3 && walk.report()["walkMeters"] == "3.0")
+  send(second, .yaw(radians: 1, at: now), background: false)
+  precondition(walk.report()["walking"] == "paused" && id == nil)
+  session.foreground(at: Date())
+  walk.resume()
+  let third = id!
+  precondition(session.clearAtDeadline())
+  step(third)
+  precondition(!walk.engaged && id == nil && device.sent.count == 3)
+  precondition(walk.start(east.values))
+  let last = id!
+  device.offline = true
+  step(last)
+  precondition(!walk.engaged && id == nil && session.status["state"] == "unknown")
+}
+testStepsAndTurns()
+testWalkingSession()

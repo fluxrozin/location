@@ -1,3 +1,4 @@
+import { validPoint } from './places';
 import { validPlan, validSpeed, type Plan, type Playback } from './routes';
 export { validPlan, type Plan } from './routes';
 
@@ -12,6 +13,12 @@ export type Hold = { minutes: HoldMinutes; autoClear: boolean };
 export type State = 'disconnected' | 'ready' | 'active' | 'unknown' | 'error';
 export type Route = 'direct' | 'vpn';
 export type Status = { state: State; message: string;
+  walking?: 'playing' | 'paused';
+  walkSteps?: string;
+  walkMeters?: string;
+  walkNote?: string;
+  walkHeading?: string;
+  walkAccuracy?: string;
   movement?: 'playing' | 'paused';
   moveLat?: string;
   moveLon?: string;
@@ -45,6 +52,12 @@ export type Status = { state: State; message: string;
   vpnResult?: string;
 };
 export interface Simulator {
+  prepareWalking?(): Promise<string>;
+  startWalking?(point: Point, minutes: number, autoClear: boolean): Promise<void>;
+  pauseWalking?(): Promise<void>;
+  resumeWalking?(): Promise<void>;
+  walkOrigin?(): Promise<Partial<Point>>;
+  cancelWalkOrigin?(): Promise<void>;
   pickGPX?(): Promise<Point[]>;
   startMovement?(points: Point[], speed: number, mode: Playback, minutes: number, autoClear: boolean): Promise<void>;
   changeSpeed?(speed: number): Promise<void>;
@@ -101,7 +114,7 @@ export class Mock implements Simulator {
 }
 
 type PairAction = 'prepareImport' | 'finishImport' | 'cancelImport' | 'removePairing';
-export type Action = PairAction | 'changeSpeed' | 'startMovement' | 'pauseMovement' | 'resumeMovement' | Route | 'startHold' | 'startTrial' | 'startLongTrial' | 'confirmReturn' | 'stopTrial' | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
+export type Action = { walkFrom: Point } | 'pauseWalking' | 'resumeWalking' | PairAction | 'changeSpeed' | 'startMovement' | 'pauseMovement' | 'resumeMovement' | Route | 'startHold' | 'startTrial' | 'startLongTrial' | 'confirmReturn' | 'stopTrial' | 'probe' | 'resetTimeline' | 'diagnose' | 'resume' | 'refresh' | 'connect' | 'clear' | 'disconnect' | Point;
 
 export class Controller {
   busy = false;
@@ -115,6 +128,25 @@ export class Controller {
       before = await this.service.getStatus();
       const testing = before.trialState === 'waiting' || before.trialState === 'running';
       if (hold && (!holdOptions.includes(hold.minutes) || typeof hold.autoClear !== 'boolean')) return before;
+      if (action === 'pauseWalking' || action === 'resumeWalking') {
+        if (before.walking !== (action === 'pauseWalking' ? 'playing' : 'paused')) return before;
+        await this.service[action]?.();
+        return await this.service.getStatus();
+      }
+      if (typeof action === 'object' && 'walkFrom' in action) {
+        if (testing || before.walking || before.movement || before.fingerprint || before.pairing !== 'stored' ||
+            !validPoint(action.walkFrom) || !['ready', 'disconnected'].includes(before.state) ||
+            !this.service.prepareWalking || !this.service.startWalking) return before;
+        const reason = await this.service.prepareWalking();
+        if (reason) return { ...before, message: reason };
+        if (before.state === 'disconnected') await this.service.connect();
+        const ready = await this.service.getStatus();
+        if (ready.state !== 'ready' || ready.pairing !== 'stored' || ready.fingerprint) return ready;
+        await this.service.startWalking(action.walkFrom, hold?.minutes ?? 0, hold?.autoClear ?? false);
+        return await this.service.getStatus();
+      }
+      if (before.walking && (typeof action === 'object' ||
+          ['startMovement', 'startHold', 'startTrial', 'startLongTrial'].includes(action))) return before;
       if (action === 'changeSpeed') {
         if (!before.movement || before.state !== 'active' || !plan || !validSpeed(plan.speed) ||
             !this.service.changeSpeed) return before;

@@ -383,3 +383,51 @@ test('速度は移動中または一時停止中だけ変更し、再接続し�
   await controller.run('changeSpeed', undefined, { ...plan, speed: 15 });
   assert.deepEqual(changes, [40, 15]);
 });
+
+test('歩行連動は権限確認後に接続し、位置維持中も一時停止・再開・解除できる', async () => {
+  const actions: string[] = [];
+  const status: Status = { state: 'disconnected', message: '', pairing: 'stored' };
+  const controller = new Controller({
+    async getStatus() { return status; },
+    async connect() { actions.push('connect'); status.state = 'ready'; },
+    async disconnect() {},
+    async prepareWalking() { actions.push('permission'); return ''; },
+    async startWalking(p, minutes, autoClear) {
+      assert.deepEqual(p, stations.東京駅);
+      actions.push('walk/' + minutes + '/' + autoClear);
+      status.state = 'active';
+      status.walking = 'playing';
+      status.trialState = 'running';
+    },
+    async pauseWalking() { actions.push('pause'); status.walking = 'paused'; },
+    async resumeWalking() { actions.push('resume'); status.walking = 'playing'; },
+    async setLocation() { assert.fail(); },
+    async clearLocation() { actions.push('clear'); },
+  });
+  const action = { walkFrom: stations.東京駅 };
+  await controller.run(action, { minutes: 5, autoClear: true });
+  await controller.run(action);
+  await controller.run('pauseWalking');
+  await controller.run(stations.大阪駅);
+  await controller.run('resumeWalking');
+  await controller.run('clear');
+  assert.deepEqual(actions, ['permission', 'connect', 'walk/5/true', 'pause', 'resume', 'clear']);
+});
+
+test('歩行連動は不正な起点・経路再生中・権限拒否時に位置を送らない', async () => {
+  const status: Status = { state: 'disconnected', message: '', pairing: 'stored' };
+  let requests = 0;
+  const controller = new Controller({
+    async getStatus() { return status; },
+    async connect() { assert.fail(); },
+    async disconnect() {},
+    async prepareWalking() { requests++; return '権限なし'; },
+    async startWalking() { assert.fail(); },
+  });
+  await controller.run({ walkFrom: { latitude: NaN, longitude: 0 } });
+  status.movement = 'paused';
+  await controller.run({ walkFrom: point });
+  status.movement = undefined;
+  assert.equal((await controller.run({ walkFrom: point }))?.message, '権限なし');
+  assert.equal(requests, 1);
+});

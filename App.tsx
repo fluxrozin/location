@@ -1,3 +1,4 @@
+import { WalkingPanel } from './WalkingPanel';
 import { MotionPanel, type MotionService } from './MotionPanel';
 import { ProbePanel, type ProbeService } from './ProbePanel';
 import { useRoutes, type RouteStorage } from './useRoutes';
@@ -68,6 +69,7 @@ function Panel({ mock, switchMode, places, saved }: {
   saved: ReturnType<typeof useRoutes>;
   mock: boolean; switchMode: () => void; places: Places;
 }) {
+  const [walkMode, setWalkMode] = useState(false);
   const [motion, setMotion] = useState(true);
   const [tab, setTab] = useState<Tab>('地図');
   const [points, setPoints] = useState<Point[]>([]);
@@ -124,7 +126,7 @@ function Panel({ mock, switchMode, places, saved }: {
     return () => { sub.remove(); progress?.remove(); };
   }, [mock, run]);
 
-  const moving = !!status.movement;
+  const moving = !!status.movement || !!status.walking;
   const testing = status.trialState === 'waiting' || status.trialState === 'running';
   useEffect(() => {
     if ((!testing && !moving) || !foreground || !controller) return;
@@ -204,6 +206,7 @@ function Panel({ mock, switchMode, places, saved }: {
           <Text style={s.clearLabel}>{clearTitle}</Text>
         </Pressable>
       </View>
+      {!!status.walking && tab !== '移動' && <Text style={s.label}>歩行連動　{status.walking === 'paused' ? '一時停止中' : status.walkNote}　{status.walkSteps}歩</Text>}
       {testing && <Text style={s.label}>{status.trialState === 'waiting' ? '開始待ち' : holding ? '位置維持中' : '診断中'}　{status.trialEnding}</Text>}
       {!testing && !!status.trial && status.state === 'active' &&
         <Text style={s.notice} numberOfLines={3}>{status.trial}</Text>}
@@ -229,7 +232,8 @@ function Panel({ mock, switchMode, places, saved }: {
       </View>
       {places.error && <Text style={s.notice}>保存データを読み込めません。ロック解除後にアプリを開き直してください。</Text>}
     </View>
-    {tab === '診断' && !mock && native && <>
+    {tab === '診断' && status.walking && <Text style={s.notice}>センサー診断は歩行連動を解除してから開始してください。</Text>}
+    {tab === '診断' && !status.walking && !mock && native && <>
       <View style={[s.row, { paddingHorizontal: 14, paddingTop: 10 }]}>
         <Button title="モーション" primary={motion} disabled={busy} onPress={() => setMotion(true)}/>
         <Button title="位置比較" primary={!motion} disabled={busy} onPress={() => setMotion(false)}/>
@@ -239,7 +243,16 @@ function Panel({ mock, switchMode, places, saved }: {
         : <ProbePanel service={native} status={status} busy={busy}
           disabled={cannotSet} send={point => run(point)}/>}
     </>}
-    {tab === '移動' && <MovementPanel service={mock ? null : native} status={status} busy={busy}
+    {tab === '移動' && !mock && <View style={[s.row, { paddingHorizontal: 14, paddingTop: 10 }]}>
+      <Button title="ルート" primary={!walkMode} disabled={busy || moving} onPress={() => setWalkMode(false)}/>
+      <Button title="歩行連動" primary={walkMode} disabled={busy || moving} onPress={() => setWalkMode(true)}/>
+    </View>}
+    {tab === '移動' && walkMode && native && !mock && <WalkingPanel service={native} status={status} busy={busy}
+      disabled={cannotSet || status.state === 'active'} selected={selected}
+      hold={autoStart ? { minutes, autoClear } : undefined}
+      start={walkFrom => run({ walkFrom }, autoStart ? { minutes, autoClear } : undefined)}
+      toggle={() => run(status.walking === 'playing' ? 'pauseWalking' : 'resumeWalking')}/>}
+    {tab === '移動' && !walkMode && <MovementPanel service={mock ? null : native} status={status} busy={busy}
       saved={saved} mode={mode} setMode={setMode} apply={plan => run('changeSpeed', undefined, plan)}
       disabled={cannotSet} points={points} change={setPoints} speed={speed} setSpeed={setSpeed}
       selected={selected} toggle={() => run(status.movement === 'paused' ? 'resumeMovement' : 'pauseMovement')}
@@ -337,7 +350,7 @@ function Panel({ mock, switchMode, places, saved }: {
           : 'この端末のIPv4、IPv6の順に試します。'}</Text>
       </View>}
       {!mock && <View style={s.card}>
-        <Text style={s.label}>ペアリング　v0.8.2</Text>
+        <Text style={s.label}>ペアリング　v0.9.0</Text>
         {status.pairing === 'stored' ? <>
           <Text style={s.result}>このiPhoneのKeychainに保存済み</Text>
           <Button title="ペアリング情報を削除" disabled={busy || !disconnected} onPress={removePairing}/>

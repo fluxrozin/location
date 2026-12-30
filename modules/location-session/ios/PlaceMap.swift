@@ -74,7 +74,9 @@ final class PlaceMap: ExpoView, MKMapViewDelegate {
     guard CLLocationCoordinate2DIsValid(point) else { return }
     pin.coordinate = point
     if !map.annotations.contains(where: { $0 === pin }) { map.addAnnotation(pin) }
-    if value["focus"] == 1 {
+    if value["focus"] == 2 {
+      map.setCenter(point, animated: false)
+    } else if value["focus"] == 1 {
       map.setRegion(MKCoordinateRegion(center: point, latitudinalMeters: 1400, longitudinalMeters: 1400),
                     animated: window != nil)
     }

@@ -2,13 +2,13 @@
   "expo": {
     "name": "Location",
     "slug": "location",
-    "version": "0.8.2",
+    "version": "0.9.0",
     "ios": {
       "bundleIdentifier": "jp.rozin.location",
-      "buildNumber": "17",
+      "buildNumber": "18",
       "infoPlist": {
-        "NSMotionUsageDescription": "手動のセンサー診断で、歩数、推定歩行距離、端末の回転と加速度を測定します。結果は保存・送信しません。",
-        "NSLocationWhenInUseUsageDescription": "位置診断中に、模擬位置の設定前・設定中・解除後で取得位置の変化を比較します。測定座標は保存・送信しません。",
+        "NSMotionUsageDescription": "歩行連動とセンサー診断で歩数・距離・端末の動きを測ります。歩行連動では推定した地点をこの端末の模擬位置に反映します。",
+        "NSLocationWhenInUseUsageDescription": "位置診断と、歩行連動の起点に現在地を選ぶときに使用します。開始すると選択地点をこの端末の模擬位置に設定します。",
         "UIBackgroundModes": ["processing"],
         "BGTaskSchedulerPermittedIdentifiers": ["jp.rozin.location.dvtTrial", "jp.rozin.location.*"],
         "NSBonjourServices": [
